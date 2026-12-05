@@ -2,7 +2,7 @@
 
 A fast, modern keyboard launcher for Windows and Linux. 
 
-20th Anniversary Edition, Launchy 2.0!
+20th Anniversary Edition, Launchy 3.0!
 
 - **Website:** https://www.launchy.net/
 - *(Looking for classic Launchy? See the `legacy` branch.)*
@@ -37,7 +37,7 @@ cpack --config build/CPackConfig.cmake -B build
 ./scripts/build-win64.sh
 ```
 
-Outputs `build-win64/launchy-2.0.0-win64-setup.exe` (NSIS installer) and `build-win64/launchy-2.0.0-win64.zip` (portable). Run automated Wine smoke tests with:
+Outputs `build-win64/launchy-3.0.0-win64-setup.exe` (NSIS installer) and `build-win64/launchy-3.0.0-win64.zip` (portable). Run automated Wine smoke tests with:
 
 ```bash
 ./scripts/test-win64-wine.sh

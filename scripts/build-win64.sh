@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE_NAME="launchy-win64-builder"
 BUILD_REL="build-win64"
-DIST_NAME="launchy-2.0.0-win64"
+DIST_NAME="launchy-3.0.0-win64"
 
 echo "[win64] Building Docker builder image (${IMAGE_NAME})..."
 docker build -t "${IMAGE_NAME}" -f "${ROOT_DIR}/docker/Dockerfile.win64" "${ROOT_DIR}/docker"
@@ -110,10 +110,10 @@ PY
     echo "[win64] Packaged ${BUILD_DIR}/'"${DIST_NAME}"'.zip"
 
     makensis \
-      -DAPP_VERSION=2.0.0 \
+      -DAPP_VERSION=3.0.0 \
       -DICO_PATH="${BUILD_DIR}/net.launchy.Launchy.ico" \
       -DDIST_DIR="${DIST_DIR}" \
-      -DOUT_FILE="${BUILD_DIR}/launchy-2.0.0-win64-setup.exe" \
+      -DOUT_FILE="${BUILD_DIR}/launchy-3.0.0-win64-setup.exe" \
       /src/assets/installer.nsi
-    echo "[win64] Packaged ${BUILD_DIR}/launchy-2.0.0-win64-setup.exe"
+    echo "[win64] Packaged ${BUILD_DIR}/launchy-3.0.0-win64-setup.exe"
   '
