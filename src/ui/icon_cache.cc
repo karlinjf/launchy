@@ -1,0 +1,248 @@
+#include "ui/icon_cache.h"
+
+#include <QColor>
+#ifdef Q_OS_WIN
+#include <QFileIconProvider>
+#endif
+#include <QFileInfo>
+#include <QFont>
+#include <QIcon>
+#include <QMimeDatabase>
+#include <QMimeType>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPen>
+
+namespace launchy {
+namespace {
+
+QPixmap DrawBadge(int size, const QColor& bg, const QColor& fg,
+                  const QString& label) {
+  QPixmap pm(size, size);
+  pm.fill(Qt::transparent);
+  QPainter p(&pm);
+  p.setRenderHint(QPainter::Antialiasing);
+
+  QPainterPath path;
+  path.addRoundedRect(QRectF(1.0, 1.0, size - 2.0, size - 2.0), size * 0.24,
+                      size * 0.24);
+  p.fillPath(path, bg);
+  p.setPen(QPen(QColor(255, 255, 255, 45), 1.0));
+  p.drawPath(path);
+
+  p.setPen(fg);
+  QFont f = p.font();
+  f.setBold(true);
+  f.setPixelSize(std::max(10, static_cast<int>(size * 0.42)));
+  p.setFont(f);
+  p.drawText(pm.rect(), Qt::AlignCenter, label);
+  return pm;
+}
+
+}  // namespace
+
+QPixmap IconCache::GetPixmap(const QString& icon_name,
+                             const QString& fallback_title, int size_px) {
+  QString key = icon_name + "|" +
+                (icon_name.isEmpty() ? fallback_title : QString()) + "@" +
+                QString::number(size_px);
+  auto it = cache_.constFind(key);
+  if (it != cache_.constEnd()) {
+    return *it;
+  }
+
+  if (cache_.size() > 768) {
+    cache_.clear();
+  }
+  QPixmap pm = RenderIcon(icon_name, fallback_title, size_px);
+  cache_.insert(key, pm);
+  return pm;
+}
+
+void IconCache::Clear() { cache_.clear(); }
+
+QPixmap IconCache::RenderIcon(const QString& name,
+                              const QString& fallback_title,
+                              int size_px) const {
+  if (name.startsWith("color:")) {
+    QColor c(name.mid(6));
+    if (!c.isValid()) c = QColor(120, 120, 120);
+    QPixmap pm(size_px, size_px);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(1.5, 1.5, size_px - 3.0, size_px - 3.0),
+                        size_px * 0.25, size_px * 0.25);
+    p.fillPath(path, c);
+    p.setPen(QPen(QColor(255, 255, 255, 90), 1.2));
+    p.drawPath(path);
+    return pm;
+  }
+
+  if (name.startsWith("mime:")) {
+    const QString path = name.mid(5);
+    QFileInfo info(path);
+#ifdef Q_OS_WIN
+    QFileIconProvider provider;
+    QIcon win_icon = provider.icon(info);
+    if (!win_icon.isNull()) {
+      QPixmap pm = win_icon.pixmap(size_px, size_px);
+      if (!pm.isNull()) return pm;
+    }
+    if (info.isDir()) {
+      return DrawBadge(size_px, QColor(59, 130, 246, 200), Qt::white, "DIR");
+    }
+    return DrawBadge(size_px, QColor(100, 116, 139, 210), Qt::white, "DOC");
+#else
+    if (info.isDir()) {
+      QIcon folder_icon = QIcon::fromTheme("folder");
+      if (!folder_icon.isNull()) {
+        QPixmap pm = folder_icon.pixmap(size_px, size_px);
+        if (!pm.isNull()) return pm;
+      }
+      return DrawBadge(size_px, QColor(59, 130, 246, 200), Qt::white, "DIR");
+    }
+    QMimeDatabase db;
+    QMimeType mime = db.mimeTypeForFile(path);
+    QIcon mime_icon = QIcon::fromTheme(mime.iconName());
+    if (mime_icon.isNull()) {
+      mime_icon = QIcon::fromTheme(mime.genericIconName());
+    }
+    if (mime_icon.isNull()) {
+      mime_icon = QIcon::fromTheme("text-x-generic");
+    }
+    if (!mime_icon.isNull()) {
+      QPixmap pm = mime_icon.pixmap(size_px, size_px);
+      if (!pm.isNull()) return pm;
+    }
+    return DrawBadge(size_px, QColor(100, 116, 139, 210), Qt::white, "DOC");
+#endif
+  }
+
+  if (name.startsWith("emoji:")) {
+    const QString glyph = name.mid(6);
+    QPixmap pm(size_px, size_px);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    QFont f = p.font();
+    const bool is_kaomoji = glyph.size() > 3;
+    f.setPixelSize(is_kaomoji ? std::max(9, static_cast<int>(size_px * 0.30))
+                              : std::max(12, static_cast<int>(size_px * 0.72)));
+    p.setFont(f);
+    p.drawText(pm.rect(), Qt::AlignCenter, glyph);
+    return pm;
+  }
+
+  if (name == "builtin:clock") {
+    QPixmap pm(size_px, size_px);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath outer;
+    outer.addRoundedRect(QRectF(1.0, 1.0, size_px - 2.0, size_px - 2.0),
+                         size_px * 0.24, size_px * 0.24);
+    p.fillPath(outer, QColor(14, 165, 233, 220));
+    p.setPen(QPen(QColor(255, 255, 255, 50), 1.0));
+    p.drawPath(outer);
+    const qreal m = size_px * 0.24;
+    const QRectF face(m, m, size_px - 2.0 * m, size_px - 2.0 * m);
+    p.setPen(QPen(Qt::white, std::max(1.4, size_px * 0.055)));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(face);
+    const QPointF c = face.center();
+    p.drawLine(c, QPointF(c.x(), face.top() + face.height() * 0.22));
+    p.drawLine(c, QPointF(face.right() - face.width() * 0.22, c.y()));
+    return pm;
+  }
+
+  if (name == "builtin:clipboard") {
+    QIcon clip = QIcon::fromTheme("edit-paste");
+    if (!clip.isNull()) {
+      QPixmap pm = clip.pixmap(size_px, size_px);
+      if (!pm.isNull()) return pm;
+    }
+    return DrawBadge(size_px, QColor(99, 102, 241, 220), Qt::white, "CB");
+  }
+
+  if (name == "builtin:calc") {
+    return DrawBadge(size_px, QColor(59, 130, 246, 220), Qt::white, "=");
+  }
+  if (name == "builtin:web" || name == "builtin:url") {
+    QIcon theme_web = QIcon::fromTheme("applications-internet");
+    if (!theme_web.isNull()) {
+      QPixmap pm = theme_web.pixmap(size_px, size_px);
+      if (!pm.isNull()) return pm;
+    }
+    return DrawBadge(size_px, QColor(16, 185, 129, 210), Qt::white, "↗");
+  }
+  if (name == "builtin:bookmark") {
+    QIcon bm = QIcon::fromTheme("user-bookmarks");
+    if (!bm.isNull()) {
+      QPixmap pm = bm.pixmap(size_px, size_px);
+      if (!pm.isNull()) return pm;
+    }
+    return DrawBadge(size_px, QColor(245, 158, 11, 220), Qt::white, "★");
+  }
+  if (name == "builtin:system") {
+    return DrawBadge(size_px, QColor(239, 68, 68, 210), Qt::white, "⏻");
+  }
+  if (name == "builtin:settings") {
+    QIcon gear = QIcon::fromTheme("preferences-system");
+    if (!gear.isNull()) {
+      QPixmap pm = gear.pixmap(size_px, size_px);
+      if (!pm.isNull()) return pm;
+    }
+    return DrawBadge(size_px, QColor(100, 116, 139, 220), Qt::white, "⚙");
+  }
+  if (name == "builtin:cmd") {
+    return DrawBadge(size_px, QColor(139, 92, 246, 210), Qt::white, ">_");
+  }
+  if (name == "builtin:theme") {
+    QPixmap pm(size_px, size_px);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath outer;
+    outer.addRoundedRect(QRectF(1.0, 1.0, size_px - 2.0, size_px - 2.0),
+                         size_px * 0.24, size_px * 0.24);
+    p.fillPath(outer, QColor(59, 130, 246, 215));
+    p.setPen(QPen(QColor(255, 255, 255, 50), 1.0));
+    p.drawPath(outer);
+
+    const qreal margin = size_px * 0.24;
+    const QRectF circle(margin, margin, size_px - 2.0 * margin,
+                        size_px - 2.0 * margin);
+    p.setPen(QPen(Qt::white, 1.4));
+    p.setBrush(QColor(24, 28, 36));
+    p.drawEllipse(circle);
+    p.setBrush(Qt::white);
+    p.drawPie(circle, 90 * 16, 180 * 16);
+    return pm;
+  }
+
+  if (!name.isEmpty()) {
+    QFileInfo info(name);
+    if (info.isAbsolute() && info.exists()) {
+      QIcon icon(name);
+      QPixmap pm = icon.pixmap(size_px, size_px);
+      if (!pm.isNull()) {
+        return pm;
+      }
+    }
+    QIcon themed = QIcon::fromTheme(name);
+    if (!themed.isNull()) {
+      QPixmap pm = themed.pixmap(size_px, size_px);
+      if (!pm.isNull()) {
+        return pm;
+      }
+    }
+  }
+
+  QString initial = fallback_title.trimmed().left(1).toUpper();
+  if (initial.isEmpty()) initial = "L";
+  return DrawBadge(size_px, QColor(75, 85, 99, 220), Qt::white, initial);
+}
+
+}  // namespace launchy

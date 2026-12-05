@@ -1,0 +1,50 @@
+#ifndef LAUNCHY_APP_CONFIG_STORE_H_
+#define LAUNCHY_APP_CONFIG_STORE_H_
+
+#include <QList>
+#include <QString>
+#include <QStringView>
+
+#include "core/catalog_item.h"
+#include "core/quicklinks.h"
+
+namespace launchy {
+
+enum class ThemeMode {
+  kSystem,
+  kLight,
+  kDark,
+};
+
+QString ThemeModeToString(ThemeMode mode);
+ThemeMode ThemeModeFromString(QStringView value);
+
+QList<CatalogDirectory> DefaultCatalogDirectories();
+
+struct AppConfig {
+  bool hide_on_focus_lost = true;
+  bool show_preview_pane = true;
+  bool index_bookmarks = true;
+  bool index_recent_files = true;
+  bool start_on_login = true;
+  bool enable_clipboard_history = true;
+  int clipboard_history_limit = 50;
+  int max_visible_results = 7;
+  ThemeMode theme_mode = ThemeMode::kSystem;
+  QString global_hotkey = QStringLiteral("Alt+Space");
+  QString fallback_quicklink_id = QStringLiteral("quicklink:google");
+  QList<CatalogDirectory> catalog_directories = DefaultCatalogDirectories();
+  QList<Quicklink> quicklinks = DefaultQuicklinks();
+};
+
+class ConfigStore {
+ public:
+  static QString ConfigFilePath();
+
+  static AppConfig LoadOrCreateDefault();
+  static bool Save(const AppConfig& config);
+};
+
+}  // namespace launchy
+
+#endif  // LAUNCHY_APP_CONFIG_STORE_H_

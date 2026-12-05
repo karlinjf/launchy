@@ -1,0 +1,26 @@
+services:
+  windows:
+    image: dockurr/windows:latest
+    container_name: launchy-win11-vm
+    environment:
+      VERSION: "11"
+      RAM_SIZE: "8G"
+      CPU_CORES: "4"
+      DISK_SIZE: "48G"
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "127.0.0.1:8006:8006"
+      - "127.0.0.1:3389:3389/tcp"
+      - "127.0.0.1:3389:3389/udp"
+    volumes:
+      - launchy-win11-storage:/storage
+      - ../build-win64:/data
+    restart: "no"
+    stop_grace_period: 2m
+
+volumes:
+  launchy-win11-storage:

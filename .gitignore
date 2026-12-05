@@ -1,0 +1,10 @@
+build/
+build-*/
+cmake-build-*/
+.cache/
+compile_commands.json
+*.user
+.vscode/
+.idea/
+.DS_Store
+*.swp

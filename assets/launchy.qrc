@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file alias="net.launchy.Launchy.svg">net.launchy.Launchy.svg</file>
+  </qresource>
+</RCC>

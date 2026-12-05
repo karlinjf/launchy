@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="base7" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </linearGradient>
+    <linearGradient id="top7" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="chev7" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+  <!-- Keycap outer base -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#base7)" stroke="#475569" stroke-opacity="0.45" stroke-width="1.5"/>
+  <!-- Keycap raised top face -->
+  <rect x="15" y="12" width="98" height="94" rx="20" fill="url(#top7)" stroke="#94A3B8" stroke-opacity="0.28" stroke-width="1.5"/>
+  <!-- Electric-blue launch chevron + crisp white keybar -->
+  <path d="M64 31L91 64H74L64 51L54 64H37L64 31Z" fill="url(#chev7)"/>
+  <rect x="42" y="75" width="44" height="9" rx="4.5" fill="#F8FAFC"/>
+</svg>

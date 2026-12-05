@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Launchy
+Comment=Modern Keyboard Launcher
+Exec=@LAUNCHY_EXEC_PATH@ --hidden
+Icon=net.launchy.Launchy
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

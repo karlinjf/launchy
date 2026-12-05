@@ -1,0 +1,19 @@
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      wine64 \
+      xvfb \
+      fonts-dejavu-core \
+      ca-certificates \
+      python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PATH="/usr/lib/wine:${PATH}" \
+    WINEARCH=win64 \
+    WINEDEBUG=-all \
+    WINEDLLOVERRIDES="mscoree,mshtml=" \
+    WINEPREFIX=/tmp/wineprefix
+
+WORKDIR /src

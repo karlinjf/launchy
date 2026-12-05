@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Launchy
+Comment=Modern Keyboard Launcher
+Exec=@LAUNCHY_EXEC_PATH@
+Icon=net.launchy.Launchy
+Categories=Utility;
+StartupNotify=false

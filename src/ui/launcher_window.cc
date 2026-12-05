@@ -1,0 +1,1379 @@
+#include "ui/launcher_window.h"
+
+#include <QActionGroup>
+#include <QApplication>
+#include <QClipboard>
+#include <QCursor>
+#ifndef Q_OS_WIN
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#endif
+#include <QDateTime>
+#include <QDir>
+#include <QEvent>
+#include <QFileInfo>
+#include <QFont>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QKeyEvent>
+#include <QMenu>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPalette>
+#include <QPen>
+#include <QPixmap>
+#include <QScreen>
+#include <QStyleHints>
+#include <QThread>
+#include <QVBoxLayout>
+#include <QWindow>
+#include <algorithm>
+#include <cstdio>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include "ui/settings_dialog.h"
+
+namespace launchy {
+namespace {
+
+constexpr int kBarWidth = 660;
+constexpr int kPreviewWidth = 280;
+constexpr int kBarHeight = 74;
+constexpr int kFooterHeight = 30;
+
+class DragRegion : public QWidget {
+ public:
+  explicit DragRegion(QWidget* window_ref, QWidget* parent = nullptr)
+      : QWidget(parent), window_ref_(window_ref) {
+    setCursor(Qt::OpenHandCursor);
+  }
+
+ protected:
+  void mousePressEvent(QMouseEvent* event) override {
+    if (event->button() == Qt::LeftButton && window_ref_ &&
+        window_ref_->windowHandle()) {
+      window_ref_->windowHandle()->startSystemMove();
+      event->accept();
+      return;
+    }
+    QWidget::mousePressEvent(event);
+  }
+
+ private:
+  QWidget* window_ref_;
+};
+
+QPixmap LoadBrandIconPixmap(int logical_px, qreal dpr) {
+  const qreal scale = std::max(dpr, 2.0);
+  QIcon icon(QStringLiteral(":/icons/net.launchy.Launchy.svg"));
+  QPixmap pm = icon.pixmap(QSize(logical_px, logical_px), scale);
+  if (pm.isNull()) {
+    QIcon theme_icon = QIcon::fromTheme(QStringLiteral("net.launchy.Launchy"));
+    pm = theme_icon.pixmap(QSize(logical_px, logical_px), scale);
+  }
+  return pm;
+}
+
+}  // namespace
+
+SearchLineEdit::SearchLineEdit(QWidget* parent) : QLineEdit(parent) {}
+
+bool SearchLineEdit::event(QEvent* ev) {
+  if (ev->type() == QEvent::KeyPress) {
+    auto* key_ev = static_cast<QKeyEvent*>(ev);
+    const int key = key_ev->key();
+    const Qt::KeyboardModifiers mods = key_ev->modifiers();
+
+    if (key == Qt::Key_Tab) {
+      emit TabPressed();
+      return true;
+    }
+    if (key == Qt::Key_Escape) {
+      emit EscapePressed();
+      return true;
+    }
+    if (key == Qt::Key_Down) {
+      emit DownPressed();
+      return true;
+    }
+    if (key == Qt::Key_Up) {
+      emit UpPressed();
+      return true;
+    }
+    if ((key == Qt::Key_Return || key == Qt::Key_Enter) &&
+        (mods & Qt::AltModifier)) {
+      emit AltEnterPressed();
+      return true;
+    }
+    if ((key == Qt::Key_Return || key == Qt::Key_Enter) &&
+        (mods & Qt::ControlModifier)) {
+      emit CtrlEnterPressed();
+      return true;
+    }
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+      emit EnterPressed();
+      return true;
+    }
+    if (key == Qt::Key_K && (mods & Qt::ControlModifier)) {
+      emit ActionMenuRequested();
+      return true;
+    }
+    if (key == Qt::Key_P && (mods & Qt::ControlModifier)) {
+      emit PreviewToggleRequested();
+      return true;
+    }
+    if (key == Qt::Key_Comma && (mods & Qt::ControlModifier)) {
+      emit SettingsRequested();
+      return true;
+    }
+    if (key == Qt::Key_C && (mods & Qt::ControlModifier) &&
+        !hasSelectedText()) {
+      emit CopyShortcutPressed();
+      return true;
+    }
+    if (key == Qt::Key_Delete && (mods & Qt::ShiftModifier)) {
+      emit DemoteShortcutPressed();
+      return true;
+    }
+    if (key == Qt::Key_Backspace && text().isEmpty()) {
+      emit BackspaceOnEmpty();
+      return true;
+    }
+  }
+  return QLineEdit::event(ev);
+}
+
+LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
+                               AppConfig config, HistoryDb* history_db,
+                               QWidget* parent)
+    : QWidget(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint),
+      platform_(std::move(platform)),
+      config_(std::move(config)),
+      history_db_(history_db),
+      clipboard_history_(config_.clipboard_history_limit) {
+  setAttribute(Qt::WA_TranslucentBackground, true);
+  setWindowTitle("Launchy");
+  setFixedSize(kBarWidth, kBarHeight);
+
+  config_.start_on_login = platform_->IsAutostartEnabled();
+  engine_.SetQuicklinks(config_.quicklinks);
+  engine_.SetFallbackQuicklinkId(config_.fallback_quicklink_id);
+  engine_.SetClipboardHistoryEnabled(config_.enable_clipboard_history);
+  if (history_db_) {
+    engine_.SetUsageStats(history_db_->LoadUsageStats());
+    engine_.SetQueryChoices(history_db_->LoadQueryChoices());
+    engine_.SetRecentIds(history_db_->LoadRecentItemIds(20));
+  }
+
+  model_ = new ResultModel(this);
+  delegate_ = new ResultDelegate(&icon_cache_, this);
+
+  auto* root = new QVBoxLayout(this);
+  root->setContentsMargins(0, 0, 0, 0);
+  root->setSpacing(0);
+
+  // Top bar
+  auto* top_bar = new QWidget(this);
+  top_bar->setFixedHeight(kBarHeight);
+  auto* top_layout = new QHBoxLayout(top_bar);
+  top_layout->setContentsMargins(16, 12, 16, 12);
+  top_layout->setSpacing(10);
+
+  auto* drag_badge = new DragRegion(this, top_bar);
+  auto* badge_layout = new QHBoxLayout(drag_badge);
+  badge_layout->setContentsMargins(0, 0, 0, 0);
+  badge_label_ = new QLabel(drag_badge);
+  badge_label_->setAlignment(Qt::AlignCenter);
+  if (QPixmap brand_pm = LoadBrandIconPixmap(36, devicePixelRatioF());
+      !brand_pm.isNull()) {
+    badge_label_->setPixmap(brand_pm);
+    badge_label_->setFixedSize(36, 36);
+  } else {
+    badge_label_->setText(QStringLiteral("L"));
+  }
+  badge_layout->addWidget(badge_label_);
+  top_layout->addWidget(drag_badge, 0, Qt::AlignVCenter);
+
+  pill_label_ = new QLabel(top_bar);
+  pill_label_->hide();
+  top_layout->addWidget(pill_label_, 0, Qt::AlignVCenter);
+
+  input_ = new SearchLineEdit(top_bar);
+  input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
+  top_layout->addWidget(input_, 1, Qt::AlignVCenter);
+  root->addWidget(top_bar);
+
+  // Divider
+  divider_ = new QFrame(this);
+  divider_->setFixedHeight(1);
+  divider_->hide();
+  root->addWidget(divider_);
+
+  // Body (results list + collapsible split-pane preview)
+  body_widget_ = new QWidget(this);
+  auto* body_layout = new QHBoxLayout(body_widget_);
+  body_layout->setContentsMargins(0, 0, 0, 0);
+  body_layout->setSpacing(0);
+
+  results_view_ = new QListView(body_widget_);
+  results_view_->setModel(model_);
+  results_view_->setItemDelegate(delegate_);
+  results_view_->setFocusPolicy(Qt::NoFocus);
+  results_view_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  results_view_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  results_view_->setMouseTracking(true);
+  results_view_->setUniformItemSizes(false);
+  body_layout->addWidget(results_view_, 1);
+
+  preview_pane_ = new PreviewPane(&icon_cache_, body_widget_);
+  preview_pane_->hide();
+  body_layout->addWidget(preview_pane_, 0);
+
+  body_widget_->hide();
+  root->addWidget(body_widget_);
+
+  // Footer
+  footer_ = new DragRegion(this, this);
+  footer_->setFixedHeight(kFooterHeight);
+  auto* footer_layout = new QHBoxLayout(footer_);
+  footer_layout->setContentsMargins(14, 0, 14, 0);
+  status_label_ = new QLabel("Ready", footer_);
+  hints_label_ = new QLabel(footer_);
+  footer_layout->addWidget(status_label_, 1, Qt::AlignVCenter);
+  footer_layout->addWidget(hints_label_, 0, Qt::AlignVCenter);
+  footer_->hide();
+  root->addWidget(footer_);
+
+  connect(input_, &QLineEdit::textChanged, this,
+          &LauncherWindow::OnTextChanged);
+  connect(input_, &SearchLineEdit::TabPressed, this,
+          &LauncherWindow::OnTabPressed);
+  connect(input_, &SearchLineEdit::EscapePressed, this,
+          &LauncherWindow::OnEscapePressed);
+  connect(input_, &SearchLineEdit::DownPressed, this,
+          &LauncherWindow::OnDownPressed);
+  connect(input_, &SearchLineEdit::UpPressed, this,
+          &LauncherWindow::OnUpPressed);
+  connect(input_, &SearchLineEdit::EnterPressed, this,
+          &LauncherWindow::OnEnterPressed);
+  connect(input_, &SearchLineEdit::AltEnterPressed, this,
+          &LauncherWindow::OnAltEnterPressed);
+  connect(input_, &SearchLineEdit::CtrlEnterPressed, this,
+          &LauncherWindow::OnCtrlEnterPressed);
+  connect(input_, &SearchLineEdit::ActionMenuRequested, this,
+          &LauncherWindow::OnActionMenuRequested);
+  connect(input_, &SearchLineEdit::CopyShortcutPressed, this,
+          &LauncherWindow::OnCopyShortcutPressed);
+  connect(input_, &SearchLineEdit::DemoteShortcutPressed, this,
+          &LauncherWindow::OnDemoteShortcutPressed);
+  connect(input_, &SearchLineEdit::PreviewToggleRequested, this,
+          &LauncherWindow::OnPreviewToggleRequested);
+  connect(input_, &SearchLineEdit::SettingsRequested, this,
+          &LauncherWindow::OnSettingsRequested);
+  connect(input_, &SearchLineEdit::BackspaceOnEmpty, this,
+          &LauncherWindow::OnBackspaceOnEmpty);
+  connect(results_view_, &QListView::clicked, this,
+          &LauncherWindow::OnItemClicked);
+  connect(results_view_->selectionModel(), &QItemSelectionModel::currentChanged,
+          this, &LauncherWindow::OnSelectionChanged);
+
+  if (QStyleHints* hints = QGuiApplication::styleHints()) {
+    connect(hints, &QStyleHints::colorSchemeChanged, this,
+            &LauncherWindow::OnColorSchemeChanged);
+  }
+  if (QClipboard* cb = QGuiApplication::clipboard()) {
+    connect(cb, &QClipboard::dataChanged, this,
+            &LauncherWindow::OnClipboardChanged);
+  }
+  SetupPortalAppearanceListener();
+  ApplyTheme();
+  SetupTray();
+  UpdateTrayThemeChecks();
+
+  SyncWatchPaths();
+  rescan_debounce_.setSingleShot(true);
+  rescan_debounce_.setInterval(600);
+  connect(&watcher_, &QFileSystemWatcher::directoryChanged, this,
+          [this](const QString& /*path*/) { rescan_debounce_.start(); });
+  connect(&watcher_, &QFileSystemWatcher::fileChanged, this,
+          [this](const QString& path) {
+            if (QFileInfo::exists(path) && !watcher_.files().contains(path)) {
+              watcher_.addPath(path);
+            }
+            rescan_debounce_.start();
+          });
+  connect(&rescan_debounce_, &QTimer::timeout, this,
+          &LauncherWindow::StartAsyncCatalogScan);
+
+  status_flash_timer_.setSingleShot(true);
+  status_flash_timer_.setInterval(1500);
+  connect(&status_flash_timer_, &QTimer::timeout, this, [this]() {
+    pending_confirm_key_.clear();
+    status_label_->setText(portal_status_);
+  });
+
+  StartAsyncCatalogScan();
+}
+
+LauncherWindow::~LauncherWindow() {
+  rescan_debounce_.stop();
+  if (tray_) {
+    tray_->hide();
+  }
+  if (scan_thread_) {
+    scan_thread_->requestInterruption();
+    scan_thread_->wait();
+  }
+}
+
+void LauncherWindow::SyncWatchPaths() {
+  const QStringList existing_dirs = watcher_.directories();
+  if (!existing_dirs.isEmpty()) {
+    watcher_.removePaths(existing_dirs);
+  }
+  const QStringList existing_files = watcher_.files();
+  if (!existing_files.isEmpty()) {
+    watcher_.removePaths(existing_files);
+  }
+
+  for (const QString& dir : platform_->GetApplicationWatchDirectories()) {
+    if (QFileInfo::exists(dir)) {
+      watcher_.addPath(dir);
+    }
+  }
+  for (const CatalogDirectory& spec : config_.catalog_directories) {
+    QString expanded = spec.path;
+    if (expanded == "~") {
+      expanded = QDir::homePath();
+    } else if (expanded.startsWith("~/")) {
+      expanded = QDir::homePath() + expanded.mid(1);
+    }
+    if (QFileInfo::exists(expanded)) {
+      watcher_.addPath(expanded);
+    }
+  }
+  if (config_.index_bookmarks) {
+    const QString config_home = QDir::homePath() + "/.config";
+    for (const QString& browser_dir :
+         {config_home + "/google-chrome", config_home + "/chromium",
+          config_home + "/BraveSoftware/Brave-Browser"}) {
+      QDir bdir(browser_dir);
+      if (!bdir.exists()) continue;
+      for (const QFileInfo& prof :
+           bdir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        QString bm_path = prof.absoluteFilePath() + "/Bookmarks";
+        if (QFileInfo::exists(bm_path)) {
+          watcher_.addPath(bm_path);
+        }
+      }
+    }
+  }
+  if (config_.index_recent_files) {
+    const QString recent_path = platform_->RecentFilesWatchPath();
+    const QString recent_parent = QFileInfo(recent_path).absolutePath();
+    if (QFileInfo::exists(recent_parent)) {
+      watcher_.addPath(recent_parent);
+    }
+    if (QFileInfo::exists(recent_path)) {
+      watcher_.addPath(recent_path);
+    }
+  }
+}
+
+void LauncherWindow::SetupTray() {
+  if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+    return;
+  }
+  QIcon tray_icon = QIcon::fromTheme(QStringLiteral("net.launchy.Launchy"));
+  if (tray_icon.isNull()) {
+    tray_icon = QIcon(QStringLiteral(":/icons/net.launchy.Launchy.svg"));
+  }
+  if (tray_icon.isNull()) {
+    QPixmap pm(32, 32);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(QColor(56, 130, 246));
+    p.setPen(Qt::NoPen);
+    p.drawRoundedRect(2, 2, 28, 28, 8, 8);
+    p.setPen(Qt::white);
+    QFont f = p.font();
+    f.setBold(true);
+    f.setPixelSize(14);
+    p.setFont(f);
+    p.drawText(pm.rect(), Qt::AlignCenter, "L");
+    p.end();
+    tray_icon = QIcon(pm);
+  }
+
+  tray_ = new QSystemTrayIcon(tray_icon, this);
+  tray_->setToolTip("Launchy");
+  auto* menu = new QMenu(this);
+  QAction* act_toggle = menu->addAction("Toggle Launchy");
+  QAction* act_settings = menu->addAction("Settings...");
+  preview_toggle_action_ = menu->addAction("Show Preview Pane");
+  preview_toggle_action_->setCheckable(true);
+  preview_toggle_action_->setChecked(config_.show_preview_pane);
+  QAction* act_rebuild = menu->addAction("Rebuild Catalog");
+  QAction* act_hotkey = menu->addAction("Configure Hotkey");
+
+  QMenu* theme_menu = menu->addMenu("Theme");
+  auto* theme_group = new QActionGroup(theme_menu);
+  theme_group->setExclusive(true);
+  theme_system_action_ = theme_menu->addAction("System (Auto)");
+  theme_light_action_ = theme_menu->addAction("Light");
+  theme_dark_action_ = theme_menu->addAction("Dark");
+  for (QAction* act :
+       {theme_system_action_, theme_light_action_, theme_dark_action_}) {
+    act->setCheckable(true);
+    theme_group->addAction(act);
+  }
+  connect(theme_system_action_, &QAction::triggered, this,
+          [this]() { SetThemeMode(ThemeMode::kSystem); });
+  connect(theme_light_action_, &QAction::triggered, this,
+          [this]() { SetThemeMode(ThemeMode::kLight); });
+  connect(theme_dark_action_, &QAction::triggered, this,
+          [this]() { SetThemeMode(ThemeMode::kDark); });
+
+  menu->addSeparator();
+  QAction* act_quit = menu->addAction("Quit");
+
+  connect(act_toggle, &QAction::triggered, this,
+          [this]() { ToggleLauncher("tray", ""); });
+  connect(act_settings, &QAction::triggered, this,
+          &LauncherWindow::OnSettingsRequested);
+  connect(preview_toggle_action_, &QAction::triggered, this,
+          &LauncherWindow::OnPreviewToggleRequested);
+  connect(act_rebuild, &QAction::triggered, this,
+          &LauncherWindow::StartAsyncCatalogScan);
+  connect(act_hotkey, &QAction::triggered, this,
+          &LauncherWindow::ConfigureHotkeyRequested);
+  connect(act_quit, &QAction::triggered, this, &LauncherWindow::QuitRequested);
+  connect(tray_, &QSystemTrayIcon::activated, this,
+          [this](QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::Trigger ||
+                reason == QSystemTrayIcon::DoubleClick) {
+              ToggleLauncher("tray", "");
+            }
+          });
+  tray_->setContextMenu(menu);
+  tray_->show();
+}
+
+void LauncherWindow::SetupPortalAppearanceListener() {
+#ifndef Q_OS_WIN
+  QDBusConnection bus = QDBusConnection::sessionBus();
+  if (!bus.isConnected()) {
+    return;
+  }
+
+  bus.connect("org.freedesktop.portal.Desktop",
+              "/org/freedesktop/portal/desktop",
+              "org.freedesktop.portal.Settings", "SettingChanged", this,
+              SLOT(OnPortalSettingChanged(QString, QString, QDBusVariant)));
+
+  QDBusMessage msg = QDBusMessage::createMethodCall(
+      "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+      "org.freedesktop.portal.Settings", "Read");
+  msg << QStringLiteral("org.freedesktop.appearance")
+      << QStringLiteral("color-scheme");
+  auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
+  connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+    watcher->deleteLater();
+    QDBusPendingReply<QDBusVariant> reply = *watcher;
+    if (!reply.isValid()) return;
+    const uint val = reply.value().variant().toUInt();
+    if (val == 1) {
+      portal_dark_hint_ = true;
+    } else if (val == 2) {
+      portal_dark_hint_ = false;
+    } else {
+      portal_dark_hint_.reset();
+    }
+    if (config_.theme_mode == ThemeMode::kSystem) {
+      ApplyTheme();
+      update();
+    }
+  });
+#endif
+}
+
+#ifndef Q_OS_WIN
+void LauncherWindow::OnPortalSettingChanged(const QString& ns,
+                                            const QString& key,
+                                            const QDBusVariant& value) {
+  if (ns != "org.freedesktop.appearance" || key != "color-scheme") {
+    return;
+  }
+  const uint val = value.variant().toUInt();
+  if (val == 1) {
+    portal_dark_hint_ = true;
+  } else if (val == 2) {
+    portal_dark_hint_ = false;
+  } else {
+    portal_dark_hint_.reset();
+  }
+  if (config_.theme_mode == ThemeMode::kSystem) {
+    ApplyTheme();
+    update();
+  }
+}
+#endif
+
+void LauncherWindow::OnColorSchemeChanged() {
+  if (config_.theme_mode == ThemeMode::kSystem) {
+    ApplyTheme();
+    update();
+  }
+}
+
+void LauncherWindow::SyncClipboardToEngine() {
+  engine_.SetClipboardHistoryEnabled(config_.enable_clipboard_history);
+  engine_.SetClipboardItems(
+      clipboard_history_.ToCatalogItems(QDateTime::currentSecsSinceEpoch()));
+}
+
+void LauncherWindow::OnClipboardChanged() {
+  if (!config_.enable_clipboard_history) {
+    return;
+  }
+  const QClipboard* cb = QGuiApplication::clipboard();
+  if (!cb) return;
+  const QMimeData* mime = cb->mimeData();
+  if (!mime) return;
+  if (mime->hasFormat(QStringLiteral("x-kde-passwordManagerHint")) ||
+      mime->hasFormat(QStringLiteral("application/x-keepass")) ||
+      mime->hasFormat(QStringLiteral("application/x-bitwarden"))) {
+    return;
+  }
+  const QString text = cb->text();
+  if (clipboard_history_.Record(text, QDateTime::currentSecsSinceEpoch())) {
+    SyncClipboardToEngine();
+    if (isVisible()) {
+      RefreshSearch();
+    }
+  }
+}
+
+void LauncherWindow::UpdateTrayThemeChecks() {
+  if (theme_system_action_) {
+    theme_system_action_->setChecked(config_.theme_mode == ThemeMode::kSystem);
+  }
+  if (theme_light_action_) {
+    theme_light_action_->setChecked(config_.theme_mode == ThemeMode::kLight);
+  }
+  if (theme_dark_action_) {
+    theme_dark_action_->setChecked(config_.theme_mode == ThemeMode::kDark);
+  }
+  if (preview_toggle_action_) {
+    preview_toggle_action_->setChecked(config_.show_preview_pane);
+  }
+}
+
+void LauncherWindow::SetThemeMode(ThemeMode mode) {
+  config_.theme_mode = mode;
+  ConfigStore::Save(config_);
+  ApplyTheme();
+  UpdateTrayThemeChecks();
+  update();
+
+  QString msg;
+  switch (mode) {
+    case ThemeMode::kDark:
+      msg = QStringLiteral("Theme: Dark");
+      break;
+    case ThemeMode::kLight:
+      msg = QStringLiteral("Theme: Light");
+      break;
+    case ThemeMode::kSystem:
+      msg = QString("Theme: System (%1)").arg(dark_mode_ ? "Dark" : "Light");
+      break;
+  }
+  FlashStatus(msg);
+}
+
+void LauncherWindow::ApplyTheme() {
+  dark_mode_ = ResolveIsDarkMode(config_.theme_mode, portal_dark_hint_);
+  palette_ = dark_mode_ ? MakeDarkPalette() : MakeLightPalette();
+  delegate_->SetPalette(palette_);
+  preview_pane_->SetPalette(palette_);
+
+  auto rgba = [](const QColor& c) {
+    return QString("rgba(%1, %2, %3, %4)")
+        .arg(c.red())
+        .arg(c.green())
+        .arg(c.blue())
+        .arg(c.alpha());
+  };
+
+  if (!badge_label_->pixmap().isNull()) {
+    badge_label_->setStyleSheet(
+        QStringLiteral("background: transparent; border: none; padding: 0;"));
+  } else {
+    badge_label_->setStyleSheet(
+        QString("color: %1; font-size: 14px; font-weight: 700;"
+                "background: %2; border: 1px solid %3;"
+                "border-radius: 8px; padding: 5px 10px;")
+            .arg(rgba(palette_.badge_text), rgba(palette_.badge_bg),
+                 rgba(palette_.badge_border)));
+  }
+
+  pill_label_->setStyleSheet(
+      QString("color: %1; font-size: 14px; font-weight: 600;"
+              "background: %2; border: 1px solid %3;"
+              "border-radius: 8px; padding: 5px 10px;")
+          .arg(rgba(palette_.pill_text), rgba(palette_.pill_bg),
+               rgba(palette_.pill_border)));
+
+  QPalette input_pal = input_->palette();
+  input_pal.setColor(QPalette::Text, palette_.text_primary);
+  input_pal.setColor(QPalette::PlaceholderText, palette_.text_placeholder);
+  input_->setPalette(input_pal);
+  input_->setStyleSheet(
+      QString("QLineEdit { background: transparent; border: none; color: %1; "
+              "font-size: 21px; padding: 4px 6px; "
+              "selection-background-color: %2; }")
+          .arg(rgba(palette_.text_primary), rgba(palette_.input_selection_bg)));
+
+  divider_->setStyleSheet(
+      QString("background: %1; margin: 0 14px;").arg(rgba(palette_.divider)));
+
+  results_view_->setStyleSheet(
+      QString(
+          "QListView { background: transparent; border: none; padding: 4px "
+          "2px; outline: none; }"
+          "QScrollBar:vertical { width: 6px; background: transparent; margin: "
+          "4px 2px; }"
+          "QScrollBar::handle:vertical { background: %1; border-radius: 3px; "
+          "min-height: 20px; }"
+          "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { "
+          "height: 0px; }")
+          .arg(rgba(palette_.scrollbar_handle)));
+
+  const QString footer_style =
+      QString("color: %1; font-size: 11px; background: transparent;")
+          .arg(rgba(palette_.text_secondary));
+  status_label_->setStyleSheet(footer_style);
+  hints_label_->setStyleSheet(footer_style);
+  results_view_->viewport()->update();
+}
+
+void LauncherWindow::StartAsyncCatalogScan() {
+  if (scan_in_progress_) return;
+  scan_in_progress_ = true;
+
+  QPointer<LauncherWindow> self(this);
+  Platform* raw_platform = platform_.get();
+  const AppConfig config_copy = config_;
+  QThread* worker = QThread::create([self, raw_platform, config_copy]() {
+    auto interrupted = []() {
+      return QThread::currentThread()->isInterruptionRequested();
+    };
+    if (interrupted()) return;
+    QList<CatalogItem> apps = raw_platform->ScanApplications();
+    if (interrupted()) return;
+    QList<CatalogItem> files =
+        raw_platform->ScanUserCatalog(config_copy.catalog_directories, 4000);
+    if (interrupted()) return;
+    QList<CatalogItem> recent_files = config_copy.index_recent_files
+                                          ? raw_platform->ScanRecentFiles(80)
+                                          : QList<CatalogItem>{};
+    if (interrupted()) return;
+    QList<CatalogItem> bookmarks = config_copy.index_bookmarks
+                                       ? raw_platform->ScanBookmarks()
+                                       : QList<CatalogItem>{};
+    if (interrupted()) return;
+
+    QMetaObject::invokeMethod(
+        self.data(),
+        [self, apps = std::move(apps), files = std::move(files),
+         recent = std::move(recent_files),
+         bms = std::move(bookmarks)]() mutable {
+          if (!self) return;
+          self->OnCatalogScanned(std::move(apps), std::move(files),
+                                 std::move(recent), std::move(bms));
+        },
+        Qt::QueuedConnection);
+  });
+  scan_thread_ = worker;
+  connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  worker->start();
+}
+
+void LauncherWindow::OnCatalogScanned(QList<CatalogItem> apps,
+                                      QList<CatalogItem> files,
+                                      QList<CatalogItem> recent_files,
+                                      QList<CatalogItem> bookmarks) {
+  scan_in_progress_ = false;
+  std::fprintf(stderr,
+               "[catalog] indexed %lld apps, %lld files, %lld recent, %lld "
+               "bookmarks\n",
+               static_cast<long long>(apps.size()),
+               static_cast<long long>(files.size()),
+               static_cast<long long>(recent_files.size()),
+               static_cast<long long>(bookmarks.size()));
+  engine_.SetApplications(std::move(apps));
+  engine_.SetCatalogFiles(std::move(files));
+  engine_.SetRecentFiles(std::move(recent_files));
+  engine_.SetBookmarks(std::move(bookmarks));
+  if (isVisible()) {
+    RefreshSearch();
+  }
+}
+
+void LauncherWindow::SetPortalStatus(const QString& status) {
+  portal_status_ = status;
+  if (!status_flash_timer_.isActive()) {
+    status_label_->setText(portal_status_);
+  }
+  emit PortalStatusChanged(status);
+}
+
+void LauncherWindow::OnHotkeyConfigureNotice(const QString& message) {
+  FlashStatus(message, 6000);
+  emit HotkeyConfigureNotice(message);
+}
+
+void LauncherWindow::FlashStatus(const QString& text, int duration_ms) {
+  status_label_->setText(text);
+  status_flash_timer_.start(duration_ms);
+}
+
+void LauncherWindow::paintEvent(QPaintEvent* /*ev*/) {
+  if (open_timer_active_ && !painted_since_show_) {
+    painted_since_show_ = true;
+    std::fprintf(stderr, "[focus] first paint after %.1fms\n",
+                 open_timer_.nsecsElapsed() / 1e6);
+  }
+
+  QPainter painter(this);
+  painter.setRenderHint(QPainter::Antialiasing);
+  QRectF rect = QRectF(this->rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+  QPainterPath path;
+  path.addRoundedRect(rect, 14.0, 14.0);
+
+  painter.fillPath(path, palette_.window_bg);
+  painter.setPen(QPen(palette_.window_border, 1.0));
+  painter.drawPath(path);
+}
+
+bool LauncherWindow::event(QEvent* ev) {
+  if (ev->type() == QEvent::WindowActivate) {
+    has_received_focus_ = true;
+    if (open_timer_active_) {
+      std::fprintf(stderr, "[focus] WindowActivate after %.1fms\n",
+                   open_timer_.nsecsElapsed() / 1e6);
+    }
+    if (!settings_open_) {
+      input_->setFocus(Qt::ActiveWindowFocusReason);
+    }
+  } else if (ev->type() == QEvent::WindowDeactivate && isVisible() &&
+             !settings_open_) {
+    const double elapsed_ms =
+        open_timer_active_ ? (open_timer_.nsecsElapsed() / 1e6) : 1000.0;
+    if (config_.hide_on_focus_lost &&
+        (has_received_focus_ || elapsed_ms > 250.0)) {
+      HideLauncher("focus lost");
+    }
+  }
+  return QWidget::event(ev);
+}
+
+void LauncherWindow::ToggleLauncher(const QString& source,
+                                    const QString& activation_token) {
+  if (settings_open_) return;
+  if (isVisible()) {
+    HideLauncher(source);
+  } else {
+    ShowLauncher(source, activation_token);
+  }
+}
+
+void LauncherWindow::ShowLauncher(const QString& source,
+                                  const QString& activation_token) {
+  if (settings_open_) return;
+  open_timer_.start();
+  open_timer_active_ = true;
+  painted_since_show_ = false;
+  has_received_focus_ = false;
+  pending_confirm_key_.clear();
+
+  chained_item_.reset();
+  show_recent_on_empty_ = false;
+  pill_label_->hide();
+  input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
+  input_->blockSignals(true);
+  input_->clear();
+  input_->blockSignals(false);
+  model_->Clear();
+  UpdateLayoutGeometry();
+
+  std::fprintf(stderr, "[launcher] show via %s\n", qPrintable(source));
+#ifdef Q_OS_WIN
+  QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+  if (!screen) screen = QGuiApplication::primaryScreen();
+  if (screen) {
+    const QRect avail = screen->availableGeometry();
+    const int x = avail.x() + (avail.width() - width()) / 2;
+    const int y =
+        avail.y() + std::max(40, static_cast<int>(avail.height() * 0.20));
+    move(x, y);
+  }
+#endif
+  show();
+  raise();
+#ifdef Q_OS_WIN
+  (void)activation_token;
+  SetForegroundWindow(reinterpret_cast<HWND>(winId()));
+#else
+  if (!activation_token.isEmpty()) {
+    qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
+  } else {
+    qunsetenv("XDG_ACTIVATION_TOKEN");
+  }
+#endif
+  activateWindow();
+#ifndef Q_OS_WIN
+  qunsetenv("XDG_ACTIVATION_TOKEN");
+#endif
+  input_->setFocus(Qt::ActiveWindowFocusReason);
+}
+
+void LauncherWindow::HideLauncher(const QString& reason) {
+  if (settings_open_ || !isVisible()) return;
+  std::fprintf(stderr, "[launcher] hide (%s)\n", qPrintable(reason));
+  hide();
+  open_timer_active_ = false;
+  has_received_focus_ = false;
+  pending_confirm_key_.clear();
+  chained_item_.reset();
+  show_recent_on_empty_ = false;
+  pill_label_->hide();
+  input_->blockSignals(true);
+  input_->clear();
+  input_->blockSignals(false);
+  model_->Clear();
+  UpdateLayoutGeometry();
+}
+
+void LauncherWindow::SyncSelectionAndLayout() {
+  UpdateLayoutGeometry();
+  const int first = model_->FirstSelectableRow();
+  if (first >= 0) {
+    SelectRow(first);
+  } else {
+    SelectRow(-1);
+    UpdatePreview();
+    UpdateFooterHints();
+  }
+}
+
+void LauncherWindow::RefreshSearch() {
+  pending_confirm_key_.clear();
+  const int64_t now = QDateTime::currentSecsSinceEpoch();
+  cached_search_results_ =
+      engine_.Search(input_->text(), chained_item_, show_recent_on_empty_, now);
+  model_->SetSearchResults(cached_search_results_);
+  SyncSelectionAndLayout();
+}
+
+void LauncherWindow::UpdateLayoutGeometry() {
+  const int rows = model_->rowCount();
+  if (rows == 0) {
+    divider_->hide();
+    body_widget_->hide();
+    preview_pane_->hide();
+    footer_->hide();
+    setFixedSize(kBarWidth, kBarHeight);
+    return;
+  }
+
+  const bool show_preview = config_.show_preview_pane;
+  preview_pane_->setVisible(show_preview);
+  const int total_width =
+      show_preview ? (kBarWidth + kPreviewWidth) : kBarWidth;
+
+  const int content_h = model_->TotalContentHeight() + 8;
+  const int min_preview_h = show_preview ? 260 : 0;
+  const int max_dropdown_h =
+      std::clamp(config_.max_visible_results, 3, 12) * 52 + 24;
+  const int list_h =
+      std::max(min_preview_h, std::min(content_h, max_dropdown_h));
+  results_view_->setFixedHeight(list_h);
+  divider_->show();
+  body_widget_->show();
+  footer_->show();
+  setFixedSize(total_width, kBarHeight + 1 + list_h + kFooterHeight);
+}
+
+void LauncherWindow::UpdatePreview() {
+  if (!config_.show_preview_pane || model_->rowCount() == 0) {
+    return;
+  }
+  const int row = results_view_->currentIndex().row();
+  std::optional<SearchResult> synthetic;
+  const SearchResult* res = nullptr;
+  if (model_->IsActionMode()) {
+    const std::optional<CatalogItem>& target = model_->ActionTargetItem();
+    if (target.has_value()) {
+      synthetic.emplace(*target, 0, QList<int>{}, QString{});
+      res = &*synthetic;
+    }
+  } else {
+    res = model_->ResultAt(row);
+  }
+  preview_pane_->SetResult(res);
+}
+
+void LauncherWindow::UpdateFooterHints() {
+  if (model_->IsActionMode()) {
+    hints_label_->setText("↵ Run Action · Esc Back");
+    return;
+  }
+  const int row = results_view_->currentIndex().row();
+  const SearchResult* res = model_->ResultAt(row);
+  if (!res) {
+    hints_label_->setText("↑↓ Move · Ctrl+P Preview · Ctrl+, Settings");
+    return;
+  }
+
+  QStringList hints;
+  switch (res->item.kind) {
+    case ItemKind::kInstantAnswer:
+    case ItemKind::kEmoji:
+      hints << "↵ Copy";
+      break;
+    case ItemKind::kClipboard:
+      hints << "↵ Copy" << "Shift+Del Remove" << "Ctrl+K Actions";
+      break;
+    case ItemKind::kQuicklink:
+      hints << "Tab Search" << "↵ Chain";
+      break;
+    case ItemKind::kWebSearch:
+      if (!res->item.actions.isEmpty() &&
+          res->item.actions.first().id == QLatin1StringView("open_and_copy")) {
+        hints << "↵ Open & Copy";
+      } else {
+        hints << "↵ Open";
+      }
+      hints << "Ctrl+K Actions";
+      break;
+    case ItemKind::kDirectory:
+      hints << "↵ Open" << "Tab Browse" << "Ctrl+K Actions";
+      break;
+    case ItemKind::kFile:
+      hints << "↵ Open" << "Ctrl+↵ Reveal" << "Ctrl+K Actions";
+      break;
+    case ItemKind::kApplication:
+      hints << "↵ Open";
+      if (res->item.supports_tab_chain) hints << "Tab Args";
+      hints << "Ctrl+K Actions";
+      break;
+    case ItemKind::kSystemCommand:
+      hints << (res->item.requires_confirmation ? "↵×2 Confirm" : "↵ Run");
+      break;
+    default:
+      hints << "↵ Open" << "Ctrl+K Actions";
+      break;
+  }
+  hints << "Ctrl+P Preview";
+  hints_label_->setText(hints.join(" · "));
+}
+
+void LauncherWindow::SelectRow(int row) {
+  if (row < 0 || row >= model_->rowCount()) {
+    results_view_->setCurrentIndex(QModelIndex());
+    return;
+  }
+  QModelIndex idx = model_->index(row, 0);
+  results_view_->setCurrentIndex(idx);
+  results_view_->scrollTo(idx, QAbstractItemView::EnsureVisible);
+}
+
+void LauncherWindow::OnTextChanged(const QString& /*text*/) {
+  show_recent_on_empty_ = false;
+  RefreshSearch();
+}
+
+void LauncherWindow::OnDownPressed() {
+  pending_confirm_key_.clear();
+  if (model_->rowCount() == 0 && input_->text().trimmed().isEmpty() &&
+      !chained_item_.has_value()) {
+    show_recent_on_empty_ = true;
+    RefreshSearch();
+    return;
+  }
+  const int cur = results_view_->currentIndex().row();
+  SelectRow(model_->NextSelectableRow(cur));
+}
+
+void LauncherWindow::OnUpPressed() {
+  pending_confirm_key_.clear();
+  const int cur = results_view_->currentIndex().row();
+  SelectRow(model_->PrevSelectableRow(cur));
+}
+
+void LauncherWindow::OnTabPressed() {
+  if (model_->IsActionMode() || chained_item_.has_value()) {
+    return;
+  }
+  const int row = results_view_->currentIndex().row();
+  const SearchResult* res = model_->ResultAt(row);
+  if (!res || !res->item.supports_tab_chain) {
+    return;
+  }
+
+  // Pressing Tab on any folder drills straight into interactive path browsing.
+  if (res->item.kind == ItemKind::kDirectory) {
+    QString path = res->item.target;
+    if (!path.endsWith('/')) path.append('/');
+    input_->setText(path);
+    input_->setCursorPosition(path.size());
+    return;
+  }
+
+  chained_item_ = res->item;
+  pill_label_->setText(res->item.title + "  ▸");
+  pill_label_->show();
+  if (!res->item.tab_placeholder.isEmpty()) {
+    input_->setPlaceholderText(res->item.tab_placeholder);
+  }
+  show_recent_on_empty_ = false;
+  input_->blockSignals(true);
+  input_->clear();
+  input_->blockSignals(false);
+  RefreshSearch();
+}
+
+void LauncherWindow::OnBackspaceOnEmpty() {
+  if (model_->IsActionMode()) {
+    OnEscapePressed();
+    return;
+  }
+  if (chained_item_.has_value() && input_->text().isEmpty()) {
+    chained_item_.reset();
+    pill_label_->hide();
+    input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
+    RefreshSearch();
+  }
+}
+
+void LauncherWindow::OnEscapePressed() {
+  if (!pending_confirm_key_.isEmpty()) {
+    pending_confirm_key_.clear();
+    FlashStatus("Cancelled");
+    return;
+  }
+  if (model_->IsActionMode()) {
+    model_->SetSearchResults(cached_search_results_);
+    SyncSelectionAndLayout();
+    return;
+  }
+  HideLauncher("escape");
+}
+
+void LauncherWindow::OnActionMenuRequested() {
+  pending_confirm_key_.clear();
+  if (model_->IsActionMode()) {
+    OnEscapePressed();
+    return;
+  }
+  const int row = results_view_->currentIndex().row();
+  const SearchResult* res = model_->ResultAt(row);
+  if (!res || res->item.actions.isEmpty()) {
+    return;
+  }
+  model_->SetActions(res->item);
+  SyncSelectionAndLayout();
+}
+
+void LauncherWindow::OnAltEnterPressed() { OnActionMenuRequested(); }
+
+void LauncherWindow::OnCtrlEnterPressed() {
+  if (model_->IsActionMode()) return;
+  const int row = results_view_->currentIndex().row();
+  const SearchResult* res = model_->ResultAt(row);
+  if (!res) return;
+
+  for (const ItemAction& act : res->item.actions) {
+    if (act.id == "reveal_file" || act.id == "reveal_desktop") {
+      ExecuteResult(*res, act.id);
+      return;
+    }
+  }
+}
+
+void LauncherWindow::OnPreviewToggleRequested() {
+  config_.show_preview_pane = !config_.show_preview_pane;
+  ConfigStore::Save(config_);
+  UpdateTrayThemeChecks();
+  UpdateLayoutGeometry();
+  UpdatePreview();
+  FlashStatus(config_.show_preview_pane ? "Preview Pane: On"
+                                        : "Preview Pane: Off");
+}
+
+void LauncherWindow::OnSettingsRequested() {
+  if (settings_open_) return;
+  settings_open_ = true;
+
+  config_.start_on_login = platform_->IsAutostartEnabled();
+  const QString summary =
+      QString("Indexed: %1 apps · %2 files · %3 recent · %4 bookmarks")
+          .arg(engine_.ApplicationCount())
+          .arg(engine_.CatalogFileCount())
+          .arg(engine_.RecentFileCount())
+          .arg(engine_.BookmarkCount());
+
+  SettingsDialog dlg(config_, summary, portal_status_, portal_dark_hint_, this);
+  connect(&dlg, &SettingsDialog::ConfigureHotkeyRequested, this,
+          &LauncherWindow::ConfigureHotkeyRequested);
+  connect(this, &LauncherWindow::PortalStatusChanged, &dlg,
+          &SettingsDialog::SetShortcutStatus);
+  connect(this, &LauncherWindow::HotkeyConfigureNotice, &dlg,
+          &SettingsDialog::ShowHotkeyNotice);
+  connect(&dlg, &SettingsDialog::RebuildCatalogRequested, this,
+          &LauncherWindow::StartAsyncCatalogScan);
+  connect(&dlg, &SettingsDialog::ClearClipboardHistoryRequested, this,
+          [this]() {
+            clipboard_history_.Clear();
+            SyncClipboardToEngine();
+            FlashStatus(QStringLiteral("Clipboard history cleared"));
+            if (isVisible()) RefreshSearch();
+          });
+
+  if (dlg.exec() == QDialog::Accepted) {
+    config_ = dlg.BuildUpdatedConfig();
+    if (!platform_->SetAutostartEnabled(config_.start_on_login)) {
+      config_.start_on_login = platform_->IsAutostartEnabled();
+    }
+    clipboard_history_.SetMaxEntries(config_.clipboard_history_limit);
+    if (!config_.enable_clipboard_history) {
+      clipboard_history_.Clear();
+    }
+    ConfigStore::Save(config_);
+    engine_.SetQuicklinks(config_.quicklinks);
+    engine_.SetFallbackQuicklinkId(config_.fallback_quicklink_id);
+    SyncClipboardToEngine();
+    ApplyTheme();
+    UpdateTrayThemeChecks();
+    UpdateLayoutGeometry();
+    update();
+    SyncWatchPaths();
+    StartAsyncCatalogScan();
+    FlashStatus("Settings saved");
+  }
+
+  settings_open_ = false;
+  if (isVisible()) {
+    activateWindow();
+    input_->setFocus(Qt::ActiveWindowFocusReason);
+  }
+}
+
+void LauncherWindow::OnCopyShortcutPressed() {
+  const CatalogItem* item = nullptr;
+  if (model_->IsActionMode()) {
+    if (model_->ActionTargetItem().has_value()) {
+      item = &*model_->ActionTargetItem();
+    }
+  } else {
+    const int row = results_view_->currentIndex().row();
+    if (const SearchResult* res = model_->ResultAt(row)) {
+      item = &res->item;
+    }
+  }
+  if (!item) return;
+  const QString& text =
+      !item->copy_text.isEmpty() ? item->copy_text : item->target;
+  if (!text.isEmpty()) {
+    platform_->CopyToClipboard(text);
+    FlashStatus("Copied to clipboard");
+  }
+}
+
+void LauncherWindow::OnDemoteShortcutPressed() {
+  if (model_->IsActionMode()) return;
+  const int row = results_view_->currentIndex().row();
+  const SearchResult* res = model_->ResultAt(row);
+  if (!res) return;
+  if (res->item.kind == ItemKind::kClipboard) {
+    if (clipboard_history_.RemoveById(res->item.id)) {
+      SyncClipboardToEngine();
+      FlashStatus(QStringLiteral("Removed from clipboard history"));
+      RefreshSearch();
+    }
+    return;
+  }
+  if (res->item.kind != ItemKind::kApplication &&
+      res->item.kind != ItemKind::kFile &&
+      res->item.kind != ItemKind::kBookmark) {
+    return;
+  }
+  engine_.RecordDemotion(res->item.id);
+  if (history_db_) {
+    history_db_->RecordDemotion(res->item.id);
+  }
+  FlashStatus("Demoted " + res->item.title);
+  RefreshSearch();
+}
+
+void LauncherWindow::OnEnterPressed() {
+  const int row = results_view_->currentIndex().row();
+  if (model_->IsActionMode()) {
+    const ItemAction* act = model_->ActionAt(row);
+    const std::optional<CatalogItem>& target = model_->ActionTargetItem();
+    if (act && target.has_value()) {
+      SearchResult synthetic{*target, 0, {}, ""};
+      ExecuteResult(synthetic, act->id);
+    }
+    return;
+  }
+
+  const SearchResult* res = model_->ResultAt(row);
+  if (!res) return;
+  if (res->item.kind == ItemKind::kQuicklink ||
+      res->item.id == QLatin1StringView("cmd:clipboard")) {
+    OnTabPressed();
+    return;
+  }
+  if (res->item.actions.isEmpty() && res->item.copy_text.isEmpty()) {
+    return;
+  }
+  QString default_action = res->item.actions.isEmpty()
+                               ? QStringLiteral("launch")
+                               : res->item.actions.first().id;
+  ExecuteResult(*res, default_action);
+}
+
+void LauncherWindow::OnItemClicked(const QModelIndex& index) {
+  if (!model_->IsSelectable(index.row())) return;
+  SelectRow(index.row());
+  OnEnterPressed();
+}
+
+void LauncherWindow::OnSelectionChanged() {
+  pending_confirm_key_.clear();
+  UpdatePreview();
+  UpdateFooterHints();
+}
+
+void LauncherWindow::ExecuteResult(const SearchResult& res,
+                                   QStringView action_id) {
+  const CatalogItem& item = res.item;
+
+  if (item.kind == ItemKind::kCommand) {
+    if (item.target == "settings") {
+      OnSettingsRequested();
+      return;
+    }
+    if (item.target == "toggle_preview") {
+      OnPreviewToggleRequested();
+      return;
+    }
+    if (item.target == "rebuild") {
+      HideLauncher("rebuild");
+      StartAsyncCatalogScan();
+      return;
+    }
+    if (item.target == "configure_hotkey") {
+      HideLauncher("configure_hotkey");
+      emit ConfigureHotkeyRequested();
+      return;
+    }
+    if (item.target == "theme_toggle") {
+      SetThemeMode(dark_mode_ ? ThemeMode::kLight : ThemeMode::kDark);
+      return;
+    }
+    if (item.target == "theme_dark") {
+      SetThemeMode(ThemeMode::kDark);
+      return;
+    }
+    if (item.target == "theme_light") {
+      SetThemeMode(ThemeMode::kLight);
+      return;
+    }
+    if (item.target == "theme_system") {
+      SetThemeMode(ThemeMode::kSystem);
+      return;
+    }
+    if (item.target == "clear_clipboard") {
+      clipboard_history_.Clear();
+      SyncClipboardToEngine();
+      FlashStatus(QStringLiteral("Clipboard history cleared"));
+      RefreshSearch();
+      return;
+    }
+    if (item.target == "quit") {
+      emit QuitRequested();
+      return;
+    }
+  }
+
+  if (action_id == QLatin1StringView("delete_clipboard")) {
+    if (clipboard_history_.RemoveById(item.id)) {
+      SyncClipboardToEngine();
+      FlashStatus(QStringLiteral("Removed from clipboard history"));
+      RefreshSearch();
+    }
+    return;
+  }
+
+  if (action_id == QLatin1StringView("chain")) {
+    OnTabPressed();
+    return;
+  }
+
+  const bool needs_confirm = item.requires_confirmation ||
+                             action_id == QLatin1StringView("move_to_trash");
+  if (needs_confirm) {
+    const QString key = item.id + "|" + action_id.toString();
+    if (pending_confirm_key_ != key) {
+      pending_confirm_key_ = key;
+      FlashStatus(QString("Press Enter again to confirm: %1 (Esc to cancel)")
+                      .arg(action_id == QLatin1StringView("move_to_trash")
+                               ? ("Move " + item.title + " to Trash")
+                               : item.title),
+                  4000);
+      return;
+    }
+    pending_confirm_key_.clear();
+  }
+
+  const int64_t now = QDateTime::currentSecsSinceEpoch();
+  const QString query_str = input_->text();
+  platform_->LaunchItem(item, action_id);
+
+  if (action_id == QLatin1StringView("move_to_trash")) {
+    StartAsyncCatalogScan();
+  }
+
+  if (action_id == QLatin1StringView("launch") ||
+      action_id == QLatin1StringView("open_url") ||
+      action_id == QLatin1StringView("open_file")) {
+    engine_.RecordLaunch(query_str, item, now);
+    if (history_db_ &&
+        (item.kind == ItemKind::kApplication || item.kind == ItemKind::kFile ||
+         item.kind == ItemKind::kDirectory ||
+         item.kind == ItemKind::kBookmark)) {
+      history_db_->RecordLaunch(query_str, item.id, now);
+    }
+  }
+  HideLauncher("executed");
+}
+
+}  // namespace launchy
