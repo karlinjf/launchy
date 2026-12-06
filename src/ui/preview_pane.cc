@@ -1,5 +1,13 @@
 #include "ui/preview_pane.h"
 
+#ifndef Q_OS_WIN
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#endif
+
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -28,11 +36,11 @@ QString FormatBytes(qint64 bytes) {
 }
 
 bool IsImageSuffix(const QString& ext) {
-  static constexpr std::array<QLatin1StringView, 8> kImageExts = {
+  static constexpr std::array<QLatin1StringView, 7> kImageExts = {
       QLatin1StringView("png"),  QLatin1StringView("jpg"),
       QLatin1StringView("jpeg"), QLatin1StringView("webp"),
       QLatin1StringView("gif"),  QLatin1StringView("bmp"),
-      QLatin1StringView("svg"),  QLatin1StringView("ico"),
+      QLatin1StringView("ico"),
   };
   return std::find(kImageExts.begin(), kImageExts.end(), ext) !=
          kImageExts.end();
@@ -63,6 +71,62 @@ QString Rgba(const QColor& c) {
       .arg(c.green())
       .arg(c.blue())
       .arg(c.alpha());
+}
+
+bool IsSafeRegularFile(const QString& path) {
+#ifdef Q_OS_WIN
+  (void)path;
+  return true;
+#else
+  struct stat st {};
+  const QByteArray encoded = QFile::encodeName(path);
+  return ::lstat(encoded.constData(), &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
+bool ReadSafeTextSnippet(const QString& path, qint64 max_file_size,
+                         qsizetype max_read_bytes, QByteArray* out) {
+#ifdef Q_OS_WIN
+  (void)max_file_size;
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    return false;
+  }
+  *out = f.read(max_read_bytes);
+  return true;
+#else
+  const QByteArray encoded = QFile::encodeName(path);
+  const int fd = ::open(encoded.constData(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+  if (fd < 0) {
+    return false;
+  }
+  struct stat st {};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+      st.st_size > max_file_size) {
+    ::close(fd);
+    return false;
+  }
+  QByteArray buf(max_read_bytes, '\0');
+  qsizetype total = 0;
+  while (total < max_read_bytes) {
+    const ssize_t n = ::read(fd, buf.data() + total,
+                             static_cast<size_t>(max_read_bytes - total));
+    if (n > 0) {
+      total += static_cast<qsizetype>(n);
+    } else if (n == 0) {
+      break;
+    } else if (errno == EINTR) {
+      continue;
+    } else {
+      break;
+    }
+  }
+  ::close(fd);
+  buf.resize(total);
+  buf.replace("\r\n", "\n");
+  *out = std::move(buf);
+  return true;
+#endif
 }
 
 }  // namespace
@@ -203,28 +267,26 @@ void PreviewPane::SetResult(const SearchResult* result) {
     const QString ext = info.suffix().toLower();
     bool rendered_rich = false;
 
-    if (info.isFile() && info.size() <= 20LL * 1024 * 1024 &&
-        IsImageSuffix(ext)) {
-      QImageReader reader(item.target);
-      reader.setAutoTransform(true);
-      QSize orig = reader.size();
-      if (orig.isValid() && orig.width() > 0 && orig.height() > 0 &&
-          orig.width() <= 16384 && orig.height() <= 16384) {
-        QSize scaled = orig;
-        scaled.scale(240, 130, Qt::KeepAspectRatio);
-        reader.setScaledSize(scaled);
-        QPixmap pm = QPixmap::fromImageReader(&reader);
-        if (!pm.isNull()) {
-          hero_visual_->setPixmap(pm);
-          rendered_rich = true;
+    if (!info.isSymLink() && info.isFile() && IsSafeRegularFile(item.target)) {
+      if (info.size() <= 10LL * 1024 * 1024 && IsImageSuffix(ext)) {
+        QImageReader reader(item.target);
+        reader.setAutoTransform(true);
+        QSize orig = reader.size();
+        if (orig.isValid() && orig.width() > 0 && orig.height() > 0 &&
+            orig.width() <= 4096 && orig.height() <= 4096) {
+          QSize scaled = orig;
+          scaled.scale(240, 130, Qt::KeepAspectRatio);
+          reader.setScaledSize(scaled);
+          QPixmap pm = QPixmap::fromImageReader(&reader);
+          if (!pm.isNull()) {
+            hero_visual_->setPixmap(pm);
+            rendered_rich = true;
+          }
         }
-      }
-    } else if (info.isFile() && IsTextSnippetSuffix(ext) &&
-               info.size() <= 512 * 1024) {
-      QFile f(item.target);
-      if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        const QByteArray raw = f.read(2048);
-        if (!raw.contains('\0')) {
+      } else if (IsTextSnippetSuffix(ext) && info.size() <= 512 * 1024) {
+        QByteArray raw;
+        if (ReadSafeTextSnippet(item.target, 512 * 1024, 2048, &raw) &&
+            !raw.contains('\0')) {
           QString snippet = QString::fromUtf8(raw).trimmed();
           if (!snippet.isEmpty()) {
             QStringList lines = snippet.split('\n');

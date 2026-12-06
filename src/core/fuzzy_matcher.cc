@@ -11,6 +11,30 @@ namespace launchy {
 namespace {
 
 constexpr int kNegInf = std::numeric_limits<int>::min() / 4;
+constexpr qsizetype kMaxQueryChars = 128;
+constexpr qsizetype kMaxQueryTokens = 8;
+constexpr qsizetype kMaxDpCandidateChars = 512;
+constexpr size_t kMaxDpCells = 65536;
+
+int StartOffsetPenalty(qsizetype idx) {
+  if (idx <= 0) {
+    return 0;
+  }
+  const int linear = std::min<int>(static_cast<int>(idx) * 2, 40);
+  const int tail =
+      std::min<int>(std::max<int>(0, static_cast<int>(idx) - 20) / 8, 40);
+  return linear + tail;
+}
+
+int CandidateLengthPenalty(qsizetype extra_chars) {
+  if (extra_chars <= 0) {
+    return 0;
+  }
+  const int base = std::min<int>(static_cast<int>(extra_chars), 40);
+  const int tail = std::min<int>(
+      std::max<int>(0, static_cast<int>(extra_chars) - 40) / 16, 20);
+  return base + tail;
+}
 
 bool IsWordSeparator(QChar ch) {
   return ch == u' ' || ch == u'-' || ch == u'_' || ch == u'/' || ch == u'.' ||
@@ -40,6 +64,50 @@ QString LowerPerChar(QStringView s) {
   return out;
 }
 
+std::optional<FuzzyMatch> MatchSubstringLinear(QStringView tok,
+                                               QStringView candidate) {
+  if (tok.isEmpty() || tok.size() > candidate.size()) {
+    return std::nullopt;
+  }
+  qsizetype from = 0;
+  while (from <= candidate.size() - tok.size()) {
+    const qsizetype idx = candidate.indexOf(tok, from, Qt::CaseInsensitive);
+    if (idx < 0) {
+      return std::nullopt;
+    }
+    const bool splits_start = idx > 0 && candidate[idx].isLowSurrogate() &&
+                              candidate[idx - 1].isHighSurrogate();
+    const qsizetype end = idx + tok.size();
+    const bool splits_end = end < candidate.size() &&
+                            candidate[end - 1].isHighSurrogate() &&
+                            candidate[end].isLowSurrogate();
+    if (splits_start || splits_end) {
+      from = idx + 1;
+      continue;
+    }
+    QList<int> positions;
+    positions.reserve(tok.size());
+    for (qsizetype k = 0; k < tok.size(); ++k) {
+      positions.append(static_cast<int>(idx + k));
+    }
+    int score = static_cast<int>(tok.size()) * 16;
+    if (idx == 0) {
+      score += 18;
+    } else {
+      score -= StartOffsetPenalty(idx);
+    }
+    if (IsWordBoundary(candidate, idx)) {
+      score += 24;
+    }
+    score -= CandidateLengthPenalty(candidate.size() - tok.size());
+    if (idx == 0 && tok.size() == candidate.size()) {
+      score += 50;
+    }
+    return FuzzyMatch{score, std::move(positions)};
+  }
+  return std::nullopt;
+}
+
 // Optimal O(n * m) fzf/fzy-style DP subsequence alignment returning raw score
 // (without global candidate-length penalty).
 std::optional<FuzzyMatch> MatchSubsequenceDp(
@@ -49,6 +117,13 @@ std::optional<FuzzyMatch> MatchSubsequenceDp(
   const qsizetype m_len = cand_lower.size();
   if (q_len == 0 || q_len > m_len) {
     return std::nullopt;
+  }
+
+  const size_t n = static_cast<size_t>(q_len);
+  const size_t m = static_cast<size_t>(m_len);
+  if (q_len > kMaxQueryChars || m_len > kMaxDpCandidateChars ||
+      n * m > kMaxDpCells) {
+    return MatchSubstringLinear(q_orig, candidate);
   }
 
   // Quick subsequence pre-check before allocating DP tables.
@@ -62,9 +137,6 @@ std::optional<FuzzyMatch> MatchSubsequenceDp(
     return std::nullopt;
   }
 
-  const size_t n = static_cast<size_t>(q_len);
-  const size_t m = static_cast<size_t>(m_len);
-
   std::vector<int> d(n * m, kNegInf);
   std::vector<int> best(n * m, kNegInf);
   std::vector<int> best_idx(n * m, -1);
@@ -75,37 +147,58 @@ std::optional<FuzzyMatch> MatchSubsequenceDp(
     int running_best_idx = -1;
     const QChar qc_lower = q_lower[static_cast<qsizetype>(i)];
     const QChar qc_orig = q_orig[static_cast<qsizetype>(i)];
+    const bool q_is_low = qc_lower.isLowSurrogate();
+    const bool q_paired_low =
+        q_is_low && i > 0 &&
+        q_lower[static_cast<qsizetype>(i - 1)].isHighSurrogate();
 
     for (size_t j = 0; j < m; ++j) {
       if (cand_lower[static_cast<qsizetype>(j)] == qc_lower) {
-        int char_score = 10;
-        if (candidate[static_cast<qsizetype>(j)] == qc_orig) {
-          char_score += 2;  // Exact case bonus.
-        }
-        if (boundary[j]) {
-          char_score += 24;
-        }
-        if (j == 0 && i == 0) {
-          char_score += 18;  // Start-of-string prefix bonus.
-        }
+        const bool cand_paired_low =
+            q_is_low && j > 0 &&
+            cand_lower[static_cast<qsizetype>(j - 1)].isHighSurrogate();
+        if (q_is_low && !q_paired_low && cand_paired_low) {
+          // Do not match an unpaired query low surrogate into a paired astral
+          // character.
+        } else {
+          int char_score = 10;
+          if (candidate[static_cast<qsizetype>(j)] == qc_orig) {
+            char_score += 2;  // Exact case bonus.
+          }
+          if (boundary[j]) {
+            char_score += 24;
+          }
+          if (j == 0 && i == 0) {
+            char_score += 18;  // Start-of-string prefix bonus.
+          }
 
-        if (i == 0) {
-          d[j] = char_score - static_cast<int>(j) * 2;
-        } else if (j > 0) {
-          const int diag = d[(i - 1) * m + (j - 1)];
-          const int prev_best = best[(i - 1) * m + (j - 1)];
+          if (i == 0) {
+            d[j] = char_score - StartOffsetPenalty(static_cast<qsizetype>(j));
+          } else if (j > 0) {
+            const int diag = d[(i - 1) * m + (j - 1)];
+            if (q_paired_low) {
+              // Low surrogate must stay consecutively paired with its high
+              // surrogate.
+              if (cand_paired_low && diag > kNegInf / 2) {
+                d[i * m + j] = diag + char_score + 26;
+                prev_match[i * m + j] = static_cast<int>(j - 1);
+              }
+            } else {
+              const int prev_best = best[(i - 1) * m + (j - 1)];
+              const int consec_score =
+                  (diag > kNegInf / 2) ? diag + char_score + 26 : kNegInf;
+              const int gap_score = (prev_best > kNegInf / 2)
+                                        ? prev_best + char_score - 3
+                                        : kNegInf;
 
-          const int consec_score =
-              (diag > kNegInf / 2) ? diag + char_score + 26 : kNegInf;
-          const int gap_score =
-              (prev_best > kNegInf / 2) ? prev_best + char_score - 3 : kNegInf;
-
-          if (consec_score >= gap_score) {
-            d[i * m + j] = consec_score;
-            prev_match[i * m + j] = static_cast<int>(j - 1);
-          } else {
-            d[i * m + j] = gap_score;
-            prev_match[i * m + j] = best_idx[(i - 1) * m + (j - 1)];
+              if (consec_score >= gap_score) {
+                d[i * m + j] = consec_score;
+                prev_match[i * m + j] = static_cast<int>(j - 1);
+              } else {
+                d[i * m + j] = gap_score;
+                prev_match[i * m + j] = best_idx[(i - 1) * m + (j - 1)];
+              }
+            }
           }
         }
       }
@@ -174,7 +267,8 @@ std::optional<FuzzyMatch> MatchTypoAtWordBoundary(
       continue;
     }
     const qsizetype rem = m - start;
-    const int pos_bonus = (start == 0) ? 18 : -static_cast<int>(start) * 2;
+    const int pos_bonus =
+        (start == 0) ? 18 : -StartOffsetPenalty(start);
 
     // Case A: Adjacent transposition (e.g. "friefox" -> "Firefox", n >= 4).
     if (rem >= n) {
@@ -281,7 +375,7 @@ std::optional<TokenMatch> MatchSingleToken(const QString& tok_orig,
 }
 
 FuzzyMatch FinalizeExactDp(FuzzyMatch raw, qsizetype n, qsizetype m) {
-  raw.score -= static_cast<int>(m - n);
+  raw.score -= CandidateLengthPenalty(m - n);
   if (n == m && !raw.positions.isEmpty() && raw.positions.first() == 0) {
     raw.score += 50;
   }
@@ -295,7 +389,7 @@ std::optional<FuzzyMatch> FuzzyMatchString(QStringView query,
   if (query.isEmpty()) {
     return FuzzyMatch{0, {}};
   }
-  if (candidate.isEmpty()) {
+  if (query.size() > kMaxQueryChars || candidate.isEmpty()) {
     return std::nullopt;
   }
 
@@ -309,6 +403,9 @@ std::optional<FuzzyMatch> FuzzyMatchString(QStringView query,
       tok_start = i;
     } else if (is_ws && tok_start >= 0) {
       raw_tokens.append(q_str.mid(tok_start, i - tok_start));
+      if (raw_tokens.size() > kMaxQueryTokens) {
+        return std::nullopt;
+      }
       tok_start = -1;
     }
   }
@@ -318,6 +415,36 @@ std::optional<FuzzyMatch> FuzzyMatchString(QStringView query,
   }
 
   const qsizetype m = candidate.size();
+  if (m > kMaxDpCandidateChars) {
+    if (raw_tokens.size() == 1) {
+      return MatchSubstringLinear(raw_tokens[0], candidate);
+    }
+    QList<int> merged_positions;
+    int sum_score = 0;
+    bool in_order = true;
+    int prev_start = -1;
+    for (const QString& tok : raw_tokens) {
+      auto tm = MatchSubstringLinear(tok, candidate);
+      if (!tm.has_value() || tm->positions.isEmpty()) {
+        return std::nullopt;
+      }
+      if (tm->positions.first() < prev_start) {
+        in_order = false;
+      }
+      prev_start = tm->positions.first();
+      sum_score += tm->score;
+      for (int p : tm->positions) {
+        merged_positions.append(p);
+      }
+    }
+    std::sort(merged_positions.begin(), merged_positions.end());
+    merged_positions.erase(
+        std::unique(merged_positions.begin(), merged_positions.end()),
+        merged_positions.end());
+    return FuzzyMatch{sum_score - (in_order ? 5 : 20),
+                      std::move(merged_positions)};
+  }
+
   const QString cand_lower = LowerPerChar(candidate);
   std::vector<bool> boundary(static_cast<size_t>(m), false);
   for (qsizetype j = 0; j < m; ++j) {
@@ -335,9 +462,8 @@ std::optional<FuzzyMatch> FuzzyMatchString(QStringView query,
     if (!tm->is_typo) {
       return FinalizeExactDp(std::move(tm->match), tok.size(), m);
     }
-    const int len_pen =
-        std::min<int>(static_cast<int>(m - tm->match.positions.size()), 40);
-    tm->match.score -= len_pen;
+    tm->match.score -=
+        CandidateLengthPenalty(m - tm->match.positions.size());
     return tm->match;
   }
 
@@ -384,8 +510,7 @@ std::optional<FuzzyMatch> FuzzyMatchString(QStringView query,
         std::unique(merged_positions.begin(), merged_positions.end()),
         merged_positions.end());
 
-    const int len_pen =
-        std::min<int>(static_cast<int>(m - merged_positions.size()), 40);
+    const int len_pen = CandidateLengthPenalty(m - merged_positions.size());
     int token_score = sum_raw - len_pen - (in_order ? 5 : 20);
     if (!best_result.has_value() || token_score > best_result->score) {
       best_result = FuzzyMatch{token_score, std::move(merged_positions)};

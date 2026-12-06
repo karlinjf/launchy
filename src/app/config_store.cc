@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileDevice>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -9,10 +10,46 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <algorithm>
+#include <cstdio>
 
 #include "core/quicklinks.h"
 
 namespace launchy {
+namespace {
+
+constexpr qint64 kMaxConfigBytes = 1024 * 1024;
+
+bool IsUncPath(QStringView s) {
+  return s.size() >= 2 && (s[0] == u'/' || s[0] == u'\\') &&
+         (s[1] == u'/' || s[1] == u'\\');
+}
+
+QString NormalizeCatalogDirectoryPath(const QString& raw) {
+  QString p = raw.trimmed();
+  if (p.isEmpty() || IsUncPath(p)) {
+    return {};
+  }
+  if (p == u"~") {
+    return QStringLiteral("~");
+  }
+  if (p.startsWith(QLatin1StringView("~/")) ||
+      p.startsWith(QLatin1StringView("~\\"))) {
+    QString sub = p.mid(2);
+    sub.replace(u'\\', u'/');
+    const QString cleaned = QDir::cleanPath(sub);
+    if (cleaned.isEmpty() || cleaned == u".") {
+      return QStringLiteral("~");
+    }
+    return QStringLiteral("~/") + cleaned;
+  }
+  QString cleaned = QDir::cleanPath(p);
+  if (IsUncPath(cleaned)) {
+    return {};
+  }
+  return cleaned;
+}
+
+}  // namespace
 
 QString ThemeModeToString(ThemeMode mode) {
   switch (mode) {
@@ -53,18 +90,43 @@ QString ConfigStore::ConfigFilePath() {
 AppConfig ConfigStore::LoadOrCreateDefault() {
   AppConfig config;
   const QString path = ConfigFilePath();
-  QFile file(path);
-  if (!file.exists()) {
+  QFileInfo info(path);
+  if (!info.exists()) {
     Save(config);
     return config;
   }
+  if (!info.isFile() || info.size() > kMaxConfigBytes) {
+    std::fprintf(stderr,
+                 "[config] refusing to load non-regular or oversized %s\n",
+                 qPrintable(path));
+    return config;
+  }
+  QFile file(path);
   if (!file.open(QIODevice::ReadOnly)) {
+    return config;
+  }
+  const QByteArray data = file.read(kMaxConfigBytes + 1);
+  file.close();
+  if (data.size() > kMaxConfigBytes) {
+    std::fprintf(stderr, "[config] %s exceeds 1 MB limit, using defaults\n",
+                 qPrintable(path));
     return config;
   }
 
   QJsonParseError err;
-  QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+  QJsonDocument doc = QJsonDocument::fromJson(data, &err);
   if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+    std::fprintf(stderr, "[config] failed to parse %s: %s\n", qPrintable(path),
+                 qPrintable(err.errorString()));
+    const QString corrupt_path = path + QStringLiteral(".corrupt");
+    if (!QFile::exists(corrupt_path)) {
+      if (QFile::copy(path, corrupt_path)) {
+#ifndef Q_OS_WIN
+        QFile::setPermissions(
+            corrupt_path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
+      }
+    }
     return config;
   }
 
@@ -114,7 +176,7 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
       if (!val.isObject()) continue;
       QJsonObject d = val.toObject();
       CatalogDirectory cd;
-      cd.path = d.value("path").toString().trimmed();
+      cd.path = NormalizeCatalogDirectoryPath(d.value("path").toString());
       cd.max_depth = std::clamp(d.value("max_depth").toInt(2), 0, 6);
       cd.include_dirs = d.value("include_dirs").toBool(true);
       for (const QJsonValue& ext : d.value("extensions").toArray()) {
@@ -133,11 +195,15 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
       if (!val.isObject()) continue;
       QJsonObject lo = val.toObject();
       Quicklink link;
-      link.id = lo.value("id").toString();
-      link.name = lo.value("name").toString();
-      link.keyword = lo.value("keyword").toString();
-      link.url_template = lo.value("url_template").toString();
-      link.icon_name = lo.value("icon_name").toString("builtin:web");
+      link.id = lo.value("id").toString().trimmed();
+      link.name = lo.value("name").toString().trimmed();
+      link.keyword = lo.value("keyword").toString().trimmed();
+      link.url_template = lo.value("url_template").toString().trimmed();
+      link.icon_name =
+          lo.value("icon_name").toString(QStringLiteral("builtin:web")).trimmed();
+      if (link.icon_name.isEmpty()) {
+        link.icon_name = QStringLiteral("builtin:web");
+      }
       if (!link.id.isEmpty() && !link.name.isEmpty() &&
           IsAllowedWebUrl(link.url_template)) {
         links.append(std::move(link));
@@ -154,6 +220,11 @@ bool ConfigStore::Save(const AppConfig& config) {
   const QString path = ConfigFilePath();
   QFileInfo info(path);
   QDir().mkpath(info.absolutePath());
+#ifndef Q_OS_WIN
+  QFile::setPermissions(info.absolutePath(), QFileDevice::ReadOwner |
+                                                 QFileDevice::WriteOwner |
+                                                 QFileDevice::ExeOwner);
+#endif
 
   QJsonObject obj;
   obj.insert("hide_on_focus_lost", config.hide_on_focus_lost);
@@ -204,7 +275,13 @@ bool ConfigStore::Save(const AppConfig& config) {
     file.cancelWriting();
     return false;
   }
-  return file.commit();
+  if (!file.commit()) {
+    return false;
+  }
+#ifndef Q_OS_WIN
+  QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
+  return true;
 }
 
 }  // namespace launchy

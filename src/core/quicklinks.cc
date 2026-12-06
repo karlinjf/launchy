@@ -1,6 +1,7 @@
 #include "core/quicklinks.h"
 
 #include <QByteArray>
+#include <QSet>
 #include <QUrl>
 #include <algorithm>
 
@@ -9,6 +10,70 @@ namespace {
 
 bool IsValidDomainLabelChar(QChar ch) {
   return ch.isLetterOrNumber() || ch == u'-';
+}
+
+bool HasControlOrWhitespace(QStringView s) {
+  for (QChar c : s) {
+    const char16_t u = c.unicode();
+    if (u < 0x20 || u == 0x7F || c.isSpace()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool HasValidDomainLabels(QStringView host) {
+  if (host.isEmpty()) {
+    return false;
+  }
+  qsizetype start = 0;
+  int label_count = 0;
+  while (start <= host.size()) {
+    const qsizetype dot = host.indexOf(u'.', start);
+    const QStringView label =
+        (dot < 0) ? host.mid(start) : host.mid(start, dot - start);
+    if (label.isEmpty() || label.startsWith(u'-') || label.endsWith(u'-')) {
+      return false;
+    }
+    for (QChar c : label) {
+      if (!IsValidDomainLabelChar(c)) {
+        return false;
+      }
+    }
+    ++label_count;
+    if (dot < 0) {
+      break;
+    }
+    start = dot + 1;
+  }
+  return label_count >= 2;
+}
+
+bool IsCommonLocalFileExtension(QStringView tld) {
+  static const QSet<QString> kLocalExtensions = {
+      QStringLiteral("zip"),  QStringLiteral("mov"),  QStringLiteral("sh"),
+      QStringLiteral("py"),   QStringLiteral("md"),   QStringLiteral("cc"),
+      QStringLiteral("cpp"),  QStringLiteral("h"),    QStringLiteral("hpp"),
+      QStringLiteral("rs"),   QStringLiteral("go"),   QStringLiteral("js"),
+      QStringLiteral("ts"),   QStringLiteral("tsx"),  QStringLiteral("jsx"),
+      QStringLiteral("css"),  QStringLiteral("scss"), QStringLiteral("html"),
+      QStringLiteral("json"), QStringLiteral("yaml"), QStringLiteral("yml"),
+      QStringLiteral("toml"), QStringLiteral("xml"),  QStringLiteral("csv"),
+      QStringLiteral("txt"),  QStringLiteral("log"),  QStringLiteral("pdf"),
+      QStringLiteral("doc"),  QStringLiteral("docx"), QStringLiteral("xls"),
+      QStringLiteral("xlsx"), QStringLiteral("ppt"),  QStringLiteral("pptx"),
+      QStringLiteral("exe"),  QStringLiteral("msi"),  QStringLiteral("deb"),
+      QStringLiteral("rpm"),  QStringLiteral("dmg"),  QStringLiteral("pkg"),
+      QStringLiteral("tar"),  QStringLiteral("gz"),   QStringLiteral("xz"),
+      QStringLiteral("bz2"),  QStringLiteral("7z"),   QStringLiteral("png"),
+      QStringLiteral("jpg"),  QStringLiteral("jpeg"), QStringLiteral("gif"),
+      QStringLiteral("svg"),  QStringLiteral("webp"), QStringLiteral("mp3"),
+      QStringLiteral("mp4"),  QStringLiteral("mkv"),  QStringLiteral("avi"),
+      QStringLiteral("wav"),  QStringLiteral("flac"), QStringLiteral("ini"),
+      QStringLiteral("conf"), QStringLiteral("cfg"),  QStringLiteral("so"),
+      QStringLiteral("dll"),  QStringLiteral("a"),    QStringLiteral("o"),
+  };
+  return kLocalExtensions.contains(tld.toString().toLower());
 }
 
 }  // namespace
@@ -72,10 +137,32 @@ QString BuildQuicklinkUrl(const Quicklink& link, QStringView query) {
 
 bool IsAllowedWebUrl(QStringView url) {
   const QString trimmed = url.trimmed().toString();
-  if (trimmed.isEmpty()) {
+  if (trimmed.isEmpty() || HasControlOrWhitespace(trimmed)) {
     return false;
   }
-  const QUrl parsed(trimmed);
+
+  const QString placeholder = QStringLiteral("{query}");
+  const qsizetype q_pos = trimmed.indexOf(placeholder);
+  if (q_pos >= 0) {
+    const qsizetype scheme_sep = trimmed.indexOf(QLatin1StringView("://"));
+    if (scheme_sep < 0 || q_pos < scheme_sep + 3) {
+      return false;
+    }
+    qsizetype auth_end = trimmed.size();
+    for (char16_t delim : {u'/', u'?', u'#'}) {
+      const qsizetype p = trimmed.indexOf(QChar(delim), scheme_sep + 3);
+      if (p >= 0 && p < auth_end) {
+        auth_end = p;
+      }
+    }
+    if (q_pos < auth_end) {
+      return false;
+    }
+  }
+
+  QString candidate = trimmed;
+  candidate.replace(placeholder, QStringLiteral("launchy"));
+  const QUrl parsed(candidate, QUrl::StrictMode);
   if (!parsed.isValid()) {
     return false;
   }
@@ -89,20 +176,42 @@ bool IsAllowedWebUrl(QStringView url) {
 
 std::optional<QString> NormalizeDirectUrl(QStringView input) {
   QString s = input.trimmed().toString();
-  if (s.isEmpty() || s.contains(u' ')) {
+  if (s.isEmpty() || HasControlOrWhitespace(s)) {
     return std::nullopt;
   }
   QString lower = s.toLower();
-  if (lower.startsWith("https://") || lower.startsWith("http://")) {
-    return s;
+  if (lower.startsWith(QLatin1StringView("https://")) ||
+      lower.startsWith(QLatin1StringView("http://"))) {
+    return IsAllowedWebUrl(s) ? std::optional<QString>(s) : std::nullopt;
   }
-  if (lower.startsWith("www.") && s.size() > 4) {
-    return "https://" + s;
+  if (lower.startsWith(QLatin1StringView("www.")) && s.size() > 4) {
+    qsizetype auth_end = s.size();
+    for (char16_t delim : {u'/', u'?', u'#'}) {
+      const qsizetype p = s.indexOf(QChar(delim));
+      if (p >= 0 && p < auth_end) {
+        auth_end = p;
+      }
+    }
+    QStringView host = QStringView(s).left(auth_end);
+    const qsizetype colon = host.lastIndexOf(u':');
+    if (colon >= 0) {
+      host = host.left(colon);
+    }
+    if (!HasValidDomainLabels(host)) {
+      return std::nullopt;
+    }
+    const QString candidate = QStringLiteral("https://") + s;
+    return IsAllowedWebUrl(candidate) ? std::optional<QString>(candidate)
+                                      : std::nullopt;
   }
 
-  qsizetype slash = s.indexOf(u'/');
-  QStringView host = (slash < 0) ? QStringView(s) : QStringView(s).left(slash);
-  qsizetype dot = host.lastIndexOf(u'.');
+  const qsizetype slash = s.indexOf(u'/');
+  const bool has_path = (slash >= 0);
+  QStringView host = has_path ? QStringView(s).left(slash) : QStringView(s);
+  if (!HasValidDomainLabels(host)) {
+    return std::nullopt;
+  }
+  const qsizetype dot = host.lastIndexOf(u'.');
   if (dot <= 0 || dot + 2 >= host.size()) {
     return std::nullopt;
   }
@@ -114,12 +223,12 @@ std::optional<QString> NormalizeDirectUrl(QStringView input) {
                    [](QChar c) { return c.isLetter(); })) {
     return std::nullopt;
   }
-  for (QChar c : host) {
-    if (c != u'.' && !IsValidDomainLabelChar(c)) {
-      return std::nullopt;
-    }
+  if (!has_path && IsCommonLocalFileExtension(tld)) {
+    return std::nullopt;
   }
-  return "https://" + s;
+  const QString candidate = QStringLiteral("https://") + s;
+  return IsAllowedWebUrl(candidate) ? std::optional<QString>(candidate)
+                                    : std::nullopt;
 }
 
 }  // namespace launchy

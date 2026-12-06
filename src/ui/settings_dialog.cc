@@ -1090,6 +1090,10 @@ void SettingsDialog::ShowHotkeyNotice(const QString& message) {
   hotkey_hint_label_->setVisible(!message.isEmpty());
 }
 
+void SettingsDialog::SetGlobalHotkey(const QString& hotkey) {
+  base_config_.global_hotkey = hotkey;
+}
+
 void SettingsDialog::AppendDirectoryRow(const CatalogDirectory& dir) {
   const int row = dirs_table_->rowCount();
   dirs_table_->insertRow(row);

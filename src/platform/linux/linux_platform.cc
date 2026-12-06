@@ -192,14 +192,7 @@ QList<CatalogItem> LinuxPlatform::ScanBookmarks() const {
   QList<CatalogItem> out;
   QSet<QString> seen_urls;
 
-  const QString config_home = QDir::homePath() + "/.config";
-  const QStringList browser_dirs = {
-      config_home + "/google-chrome",
-      config_home + "/chromium",
-      config_home + "/BraveSoftware/Brave-Browser",
-  };
-
-  for (const QString& browser_dir : browser_dirs) {
+  for (const QString& browser_dir : GetBookmarkWatchPaths()) {
     QDir bdir(browser_dir);
     if (!bdir.exists()) continue;
     for (const QFileInfo& prof :
@@ -229,6 +222,15 @@ QString LinuxPlatform::RecentFilesWatchPath() const {
     data_home = QDir::homePath() + "/.local/share";
   }
   return data_home + "/recently-used.xbel";
+}
+
+QStringList LinuxPlatform::GetBookmarkWatchPaths() const {
+  const QString config_home = QDir::homePath() + QStringLiteral("/.config");
+  return {
+      config_home + QStringLiteral("/google-chrome"),
+      config_home + QStringLiteral("/chromium"),
+      config_home + QStringLiteral("/BraveSoftware/Brave-Browser"),
+  };
 }
 
 bool LinuxPlatform::LaunchItem(const CatalogItem& item,
@@ -428,13 +430,54 @@ bool IsDesktopAutostartEnabledFile(const QString& path) {
 }
 
 QString QuoteExecArg(const QString& exe) {
-  QString escaped = exe;
-  escaped.replace('\\', QStringLiteral("\\\\"));
-  escaped.replace('"', QStringLiteral("\\\""));
-  if (escaped.contains(u' ')) {
-    return QStringLiteral("\"") + escaped + QStringLiteral("\"");
+  QString clean;
+  clean.reserve(exe.size());
+  for (QChar ch : exe) {
+    if (ch == u'\r' || ch == u'\n' || ch == QChar(u'\0')) {
+      continue;
+    }
+    if (ch == u'%') {
+      clean.append(QStringLiteral("%%"));
+    } else {
+      clean.append(ch);
+    }
   }
-  return escaped;
+  if (clean.isEmpty()) {
+    return QStringLiteral("\"\"");
+  }
+
+  static constexpr QStringView kReservedChars = u" \t\"'\\><~|&;$*?#()`";
+  bool needs_quotes = false;
+  for (QChar ch : clean) {
+    if (kReservedChars.contains(ch)) {
+      needs_quotes = true;
+      break;
+    }
+  }
+  if (!needs_quotes) {
+    return clean;
+  }
+
+  // Two-pass Desktop Entry escaping inside double quotes:
+  // pass 2 escapes \, ", $, ` with \; pass 1 doubles every \ for string
+  // unescaping.
+  QString out;
+  out.reserve(clean.size() + 8);
+  out.append(u'"');
+  for (QChar ch : clean) {
+    if (ch == u'\\' || ch == u'"' || ch == u'$' || ch == u'`') {
+      out.append(QStringLiteral("\\\\"));
+      if (ch != u'\\') {
+        out.append(ch);
+      } else {
+        out.append(QStringLiteral("\\\\"));
+      }
+    } else {
+      out.append(ch);
+    }
+  }
+  out.append(u'"');
+  return out;
 }
 
 bool WriteAutostartFile(const QString& path, const QString& content) {
@@ -488,6 +531,10 @@ bool LinuxPlatform::SetAutostartEnabled(bool enabled) const {
   QString exe = QCoreApplication::applicationFilePath();
   if (exe.isEmpty()) {
     exe = QStringLiteral("launchy");
+  }
+  if (exe.contains(u'\r') || exe.contains(u'\n') ||
+      exe.contains(QChar(u'\0'))) {
+    return false;
   }
 
   const QString desktop = QStringLiteral(

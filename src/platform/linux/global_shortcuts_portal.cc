@@ -413,8 +413,11 @@ void GlobalShortcutsPortal::OnPortalShortcutsChanged(const QDBusMessage& msg) {
 }
 
 void GlobalShortcutsPortal::OnPortalActivated(
-    const QDBusObjectPath& /*session_handle*/, const QString& shortcut_id,
+    const QDBusObjectPath& session_handle, const QString& shortcut_id,
     qulonglong /*timestamp*/, const QVariantMap& options) {
+  if (session_handle_.isEmpty() || session_handle.path() != session_handle_) {
+    return;
+  }
   const QString token = options.value("activation_token").toString();
   std::fprintf(stderr, "[portal] Activated shortcut=%s token=%s\n",
                qPrintable(shortcut_id), qPrintable(token));

@@ -48,5 +48,34 @@ TEST(ClipboardHistoryTest, RemovesClearsAndFormatsCatalogItems) {
   EXPECT_EQ(hist.Size(), 0);
 }
 
+TEST(ClipboardHistoryTest, SkipsPemPrivateKeysAndKeepsUtf16TitleValid) {
+  ClipboardHistory hist(10);
+  EXPECT_FALSE(hist.Record(
+      u"-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----",
+      1000));
+  EXPECT_FALSE(hist.Record(
+      u"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg...\n-----END PRIVATE KEY-----",
+      1001));
+  EXPECT_FALSE(hist.Record(
+      u"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC...\n-----END OPENSSH PRIVATE KEY-----",
+      1002));
+  EXPECT_EQ(hist.Size(), 0);
+
+  // Public certs/normal snippets still record.
+  EXPECT_TRUE(hist.Record(u"-----BEGIN CERTIFICATE-----\nMIID...", 1003));
+  EXPECT_EQ(hist.Size(), 1);
+
+  // Truncation at kMaxTitleChars (90) must not leave a trailing high surrogate.
+  QString long_with_astral = QString(88, u'a') + QStringLiteral("🚀tail");
+  EXPECT_TRUE(hist.Record(long_with_astral, 1004));
+  const QList<CatalogItem> items = hist.ToCatalogItems(1005);
+  ASSERT_EQ(items.size(), 2);
+  const QString& title = items[0].title;
+  EXPECT_TRUE(title.endsWith(QStringLiteral("…")));
+  // Code unit right before "…" must not be an unpaired high surrogate.
+  ASSERT_GE(title.size(), 2);
+  EXPECT_FALSE(title[title.size() - 2].isHighSurrogate());
+}
+
 }  // namespace
 }  // namespace launchy

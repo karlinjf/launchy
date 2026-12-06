@@ -64,6 +64,9 @@ TEST(HistoryDbTest, PersistsLaunchesQueryChoicesRecentOrderAndDemotions) {
   // launched items are ordered newest-first.
   const QStringList recent = reopened.LoadRecentItemIds(10);
   EXPECT_EQ(recent, (QStringList{"app:firefox", "app:files"}));
+
+  EXPECT_TRUE(reopened.LoadRecentItemIds(0).isEmpty());
+  EXPECT_TRUE(reopened.LoadRecentItemIds(-5).isEmpty());
 }
 
 TEST(HistoryDbTest, PrunesCommandHistoryTo500Rows) {

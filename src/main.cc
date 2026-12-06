@@ -44,6 +44,9 @@ void PrintUsage() {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+#ifdef Q_OS_WIN
+  ::SetDllDirectoryW(L"");
+#endif
   bool start_hidden = false;
   if (argc > 1) {
     std::string_view arg(argv[1]);
@@ -160,14 +163,8 @@ int main(int argc, char* argv[]) {
         QObject::connect(&hotkey, &launchy::WinGlobalHotkey::ConfigureNotice,
                          &window,
                          &launchy::LauncherWindow::OnHotkeyConfigureNotice);
-        QObject::connect(
-            &hotkey, &launchy::WinGlobalHotkey::HotkeyPersisted, &window,
-            [](const QString& new_hk) {
-              launchy::AppConfig saved =
-                  launchy::ConfigStore::LoadOrCreateDefault();
-              saved.global_hotkey = new_hk;
-              launchy::ConfigStore::Save(saved);
-            });
+        QObject::connect(&hotkey, &launchy::WinGlobalHotkey::HotkeyPersisted,
+                         &window, &launchy::LauncherWindow::SetGlobalHotkey);
         QObject::connect(&window,
                          &launchy::LauncherWindow::ConfigureHotkeyRequested,
                          &hotkey,

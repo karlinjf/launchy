@@ -2,6 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <QFile>
+#include <QTemporaryDir>
+
 namespace launchy {
 namespace {
 
@@ -116,6 +119,47 @@ URL=https://example.com
   EXPECT_FALSE(ParseDesktopEntryContent(link_type, u"/tmp/l.desktop",
                                         u"l.desktop", u"GNOME", nullptr)
                    .has_value());
+}
+
+TEST(DesktopEntryParserTest, HandlesSingleQuotedExecAndCompositeFieldCodes) {
+  const QString content = QStringLiteral(R"(
+[Desktop Entry]
+Type=Application
+Name=Single Quoted App
+Exec='/opt/My App/run' --flag='hello world' --file=%f --uri=%U --pct=100%% --keep
+)");
+  auto item = ParseDesktopEntryContent(content, u"/tmp/sq.desktop",
+                                       u"sq.desktop", u"GNOME", nullptr);
+  ASSERT_TRUE(item.has_value());
+  EXPECT_EQ(item->exec_argv, (QStringList{"/opt/My App/run",
+                                          "--flag=hello world", "--pct=100%",
+                                          "--keep"}));
+}
+
+TEST(DesktopEntryParserTest, RejectsOversizedDesktopEntryFile) {
+  QTemporaryDir tmp;
+  ASSERT_TRUE(tmp.isValid());
+
+  const QString valid_path = tmp.path() + "/valid.desktop";
+  {
+    QFile f(valid_path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("[Desktop Entry]\nType=Application\nName=Small\nExec=/bin/true\n");
+  }
+  EXPECT_TRUE(
+      ParseDesktopEntryFile(valid_path, u"valid.desktop", u"GNOME", nullptr)
+          .has_value());
+
+  const QString big_path = tmp.path() + "/oversized.desktop";
+  {
+    QFile f(big_path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("[Desktop Entry]\nType=Application\nName=Big\nExec=/bin/true\n");
+    f.write(QByteArray(260 * 1024, 'a'));
+  }
+  EXPECT_FALSE(
+      ParseDesktopEntryFile(big_path, u"oversized.desktop", u"GNOME", nullptr)
+          .has_value());
 }
 
 }  // namespace

@@ -247,7 +247,7 @@ class ExprParser {
     ScopedDepth guard(depth_);
     if (!guard.ok) return false;
     qsizetype start = pos_;
-    while (pos_ < input_.size() && input_[pos_].isLetter()) {
+    while (pos_ < input_.size() && input_[pos_].isLetterOrNumber()) {
       ++pos_;
     }
     QString ident = input_.sliced(start, pos_ - start).toString().toLower();

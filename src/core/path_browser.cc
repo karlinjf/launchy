@@ -9,28 +9,45 @@
 namespace launchy {
 namespace {
 
-QString ExpandHome(QString path) {
-  if (path == "~") {
-    return QDir::homePath();
+bool IsUncPath(QStringView s) {
+  return s.size() >= 2 && (s[0] == u'/' || s[0] == u'\\') &&
+         (s[1] == u'/' || s[1] == u'\\');
+}
+
+bool IsWindowsDrivePath(QStringView s) {
+  return s.size() >= 3 &&
+         ((s[0] >= u'A' && s[0] <= u'Z') || (s[0] >= u'a' && s[0] <= u'z')) &&
+         s[1] == u':' && (s[2] == u'/' || s[2] == u'\\');
+}
+
+QString ExpandHome(const QString& path) {
+  if (path == u"~") {
+    QString home = QDir::homePath();
+    if (!home.endsWith(u'/') && !home.endsWith(u'\\')) {
+      home.append(u'/');
+    }
+    return home;
   }
-  if (path.startsWith("~/")) {
-    return QDir::homePath() + path.mid(1);
+  if (path.startsWith(QLatin1StringView("~/")) ||
+      path.startsWith(QLatin1StringView("~\\"))) {
+    return QDir::homePath() + QLatin1Char('/') + path.mid(2);
   }
   return path;
 }
 
 CatalogItem MakePathItem(const QFileInfo& info) {
   const bool is_dir = info.isDir();
-  const QString full_path = info.absoluteFilePath();
-  const QString name = info.fileName().isEmpty() ? full_path : info.fileName();
+  const QString clean_target = QDir::cleanPath(info.absoluteFilePath());
+  const QString name =
+      info.fileName().isEmpty() ? clean_target : info.fileName();
 
   CatalogItem item;
-  item.id = "path:" + full_path;
+  item.id = QStringLiteral("file:") + clean_target;
   item.title = name;
-  item.subtitle = full_path;
-  item.target = full_path;
-  item.copy_text = full_path;
-  item.icon_name = "mime:" + full_path;
+  item.subtitle = clean_target;
+  item.target = clean_target;
+  item.copy_text = clean_target;
+  item.icon_name = QStringLiteral("mime:") + clean_target;
   item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
   item.supports_tab_chain = is_dir;
   item.tab_placeholder = is_dir ? ("Browse " + name + "...") : QString();
@@ -47,26 +64,45 @@ CatalogItem MakePathItem(const QFileInfo& info) {
 }  // namespace
 
 bool IsPathQuery(QStringView query) {
-  QString trimmed = query.trimmed().toString();
-  return trimmed == "~" || trimmed.startsWith("~/") || trimmed.startsWith('/');
+  const QString trimmed = query.trimmed().toString();
+  if (trimmed.isEmpty() || IsUncPath(trimmed)) {
+    return false;
+  }
+  return trimmed == u"~" || trimmed.startsWith(QLatin1StringView("~/")) ||
+         trimmed.startsWith(QLatin1StringView("~\\")) ||
+         trimmed.startsWith(u'/') || IsWindowsDrivePath(trimmed);
 }
 
 QList<SearchResult> BrowsePathQuery(QStringView query, int max_results) {
-  QString raw = ExpandHome(query.trimmed().toString());
-  if (raw.isEmpty()) {
+  if (max_results <= 0) {
     return {};
   }
+  const QString trimmed = query.trimmed().toString();
+  if (trimmed.isEmpty() || IsUncPath(trimmed)) {
+    return {};
+  }
+  QString raw = ExpandHome(trimmed);
+  if (raw.isEmpty() || IsUncPath(raw)) {
+    return {};
+  }
+  raw.replace(u'\\', u'/');
 
   QString dir_path;
   QString filter;
-  if (raw.endsWith('/')) {
+  if (raw.endsWith(u'/')) {
     dir_path = raw;
   } else {
-    qsizetype slash = raw.lastIndexOf('/');
+    qsizetype slash = raw.lastIndexOf(u'/');
     if (slash < 0) {
       return {};
     }
-    dir_path = (slash == 0) ? QStringLiteral("/") : raw.left(slash);
+    if (slash == 0) {
+      dir_path = QStringLiteral("/");
+    } else if (slash == 2 && IsWindowsDrivePath(raw)) {
+      dir_path = raw.left(slash + 1);
+    } else {
+      dir_path = raw.left(slash);
+    }
     filter = raw.mid(slash + 1);
   }
 
@@ -76,7 +112,7 @@ QList<SearchResult> BrowsePathQuery(QStringView query, int max_results) {
   }
 
   QDir::Filters flags = QDir::AllEntries | QDir::NoDotAndDotDot;
-  if (filter.startsWith('.')) {
+  if (filter.startsWith(u'.')) {
     flags |= QDir::Hidden;
   }
 
@@ -91,6 +127,9 @@ QList<SearchResult> BrowsePathQuery(QStringView query, int max_results) {
                                   info.isDir() ? 100 : 50,
                                   {},
                                   QStringLiteral("Filesystem")});
+      if (results.size() >= max_results) {
+        break;
+      }
     } else if (auto match = FuzzyMatchString(filter, name)) {
       int score = match->score + (info.isDir() ? 15 : 0);
       results.append(SearchResult{MakePathItem(info), score,
@@ -107,7 +146,7 @@ QList<SearchResult> BrowsePathQuery(QStringView query, int max_results) {
               });
   }
 
-  if (max_results > 0 && results.size() > max_results) {
+  if (results.size() > max_results) {
     results.resize(max_results);
   }
   return results;

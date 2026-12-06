@@ -43,6 +43,13 @@ QString SectionForKind(ItemKind kind) {
   return QStringLiteral("Results");
 }
 
+QString NormalizeItemId(const QString& id) {
+  if (id.startsWith(QLatin1StringView("path:"))) {
+    return QStringLiteral("file:") + id.mid(5);
+  }
+  return id;
+}
+
 CatalogItem BuildQuicklinkRunItem(const Quicklink& link, const QString& rest) {
   CatalogItem out;
   out.id = link.id + ":run";
@@ -120,7 +127,13 @@ void SearchEngine::SetClipboardHistoryEnabled(bool enabled) {
 }
 
 void SearchEngine::SetQuicklinks(QList<Quicklink> quicklinks) {
-  quicklinks_ = std::move(quicklinks);
+  quicklinks_.clear();
+  quicklinks_.reserve(quicklinks.size());
+  for (auto& link : quicklinks) {
+    if (IsAllowedWebUrl(link.url_template)) {
+      quicklinks_.append(std::move(link));
+    }
+  }
   quicklink_items_ = BuildQuicklinkItems();
 }
 
@@ -129,15 +142,33 @@ void SearchEngine::SetFallbackQuicklinkId(QString id) {
 }
 
 void SearchEngine::SetUsageStats(QHash<QString, UsageStats> stats) {
-  usage_stats_ = std::move(stats);
+  usage_stats_.clear();
+  for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
+    const QString norm_id = NormalizeItemId(it.key());
+    auto& dst = usage_stats_[norm_id];
+    dst.launch_count += it.value().launch_count;
+    dst.last_used_epoch =
+        std::max(dst.last_used_epoch, it.value().last_used_epoch);
+    dst.demotions += it.value().demotions;
+  }
 }
 
 void SearchEngine::SetQueryChoices(QHash<QString, QString> choices) {
-  query_choices_ = std::move(choices);
+  query_choices_.clear();
+  for (auto it = choices.cbegin(); it != choices.cend(); ++it) {
+    query_choices_.insert(it.key(), NormalizeItemId(it.value()));
+  }
 }
 
 void SearchEngine::SetRecentIds(QStringList recent_ids) {
-  recent_ids_ = std::move(recent_ids);
+  recent_ids_.clear();
+  recent_ids_.reserve(recent_ids.size());
+  for (const QString& id : recent_ids) {
+    const QString norm = NormalizeItemId(id);
+    if (!recent_ids_.contains(norm)) {
+      recent_ids_.append(norm);
+    }
+  }
 }
 
 void SearchEngine::RecordLaunch(QStringView query, const CatalogItem& item,
@@ -148,17 +179,18 @@ void SearchEngine::RecordLaunch(QStringView query, const CatalogItem& item,
     return;
   }
 
-  auto& stats = usage_stats_[item.id];
+  const QString norm_id = NormalizeItemId(item.id);
+  auto& stats = usage_stats_[norm_id];
   stats.launch_count += 1;
   stats.last_used_epoch = now_epoch;
 
   QString lower_q = query.trimmed().toString().toLower();
   if (!lower_q.isEmpty()) {
-    query_choices_.insert(lower_q, item.id);
+    query_choices_.insert(lower_q, norm_id);
   }
 
-  recent_ids_.removeAll(item.id);
-  recent_ids_.prepend(item.id);
+  recent_ids_.removeAll(norm_id);
+  recent_ids_.prepend(norm_id);
   if (recent_ids_.size() > 20) {
     recent_ids_.resize(20);
   }
@@ -168,7 +200,7 @@ void SearchEngine::RecordDemotion(const QString& item_id) {
   if (item_id.isEmpty()) {
     return;
   }
-  usage_stats_[item_id].demotions += 1;
+  usage_stats_[NormalizeItemId(item_id)].demotions += 1;
 }
 
 QList<CatalogItem> SearchEngine::BuildQuicklinkItems() const {
@@ -430,15 +462,16 @@ QList<CatalogItem> SearchEngine::BuildSystemCommands() const {
 int SearchEngine::ComputeBoost(const QString& item_id,
                                const QString& lower_query,
                                int64_t now_epoch) const {
+  const QString norm_id = NormalizeItemId(item_id);
   int boost = 0;
   if (!lower_query.isEmpty()) {
     auto qit = query_choices_.constFind(lower_query);
-    if (qit != query_choices_.constEnd() && *qit == item_id) {
+    if (qit != query_choices_.constEnd() && *qit == norm_id) {
       boost += 150;
     }
   }
 
-  auto sit = usage_stats_.constFind(item_id);
+  auto sit = usage_stats_.constFind(norm_id);
   if (sit != usage_stats_.constEnd()) {
     const UsageStats& st = *sit;
     if (st.launch_count > 0) {
@@ -568,7 +601,17 @@ QList<SearchResult> SearchEngine::Search(
   for (const char* prefix : {"cb ", "clip ", "clipboard "}) {
     const QLatin1StringView pv(prefix);
     if (lower_query.startsWith(pv)) {
-      return SearchClipboard(QStringView(trimmed).mid(pv.size()));
+      const QStringView tail = QStringView(trimmed).mid(pv.size());
+      if (pv == QLatin1StringView("cb ")) {
+        return SearchClipboard(tail);
+      }
+      if (clipboard_history_enabled_ && !clipboard_items_.isEmpty()) {
+        QList<SearchResult> cb_res = SearchClipboard(tail);
+        if (!cb_res.isEmpty()) {
+          return cb_res;
+        }
+      }
+      break;
     }
   }
 
@@ -635,6 +678,7 @@ QList<SearchResult> SearchEngine::Search(
     results.append(SearchResult{std::move(ans), 10000, {}, "Instant Answer"});
   }
 
+  std::optional<CatalogItem> schemeless_url_item;
   if (auto url = NormalizeDirectUrl(trimmed)) {
     CatalogItem item;
     item.id = "url:direct";
@@ -648,7 +692,15 @@ QList<SearchResult> SearchEngine::Search(
         {"open_url", "Open URL", "Enter", false},
         {"copy_target", "Copy URL", "Ctrl+C", false},
     };
-    results.append(SearchResult{std::move(item), 9000, {}, "Web"});
+    const bool explicit_url =
+        lower_query.startsWith(QLatin1StringView("https://")) ||
+        lower_query.startsWith(QLatin1StringView("http://")) ||
+        lower_query.startsWith(QLatin1StringView("www."));
+    if (explicit_url) {
+      results.append(SearchResult{std::move(item), 9000, {}, "Web"});
+    } else {
+      schemeless_url_item = std::move(item);
+    }
   }
 
   QList<SearchResult> local_matches;
@@ -668,8 +720,13 @@ QList<SearchResult> SearchEngine::Search(
 
       std::optional<FuzzyMatch> title_match =
           FuzzyMatchString(trimmed, item.title);
-      int base_score = -1;
+      std::optional<int> base_score;
       QList<int> positions;
+      auto update_base = [&](int s) {
+        if (!base_score.has_value() || s > *base_score) {
+          base_score = s;
+        }
+      };
 
       if (title_match.has_value()) {
         base_score = title_match->score;
@@ -678,13 +735,13 @@ QList<SearchResult> SearchEngine::Search(
 
       if (!item.keywords.isEmpty()) {
         if (item.keywords.toLower() == lower_query) {
-          base_score = std::max(base_score, 260);
+          update_base(260);
         } else if (auto kw = FuzzyMatchString(trimmed, item.keywords)) {
-          base_score = std::max(base_score, kw->score - 15);
+          update_base(kw->score - 15);
         }
       }
 
-      if (base_score < 0 && !item.subtitle.isEmpty()) {
+      if (!base_score.has_value() && !item.subtitle.isEmpty()) {
         if (auto sub = FuzzyMatchString(trimmed, item.subtitle)) {
           base_score = sub->score - 35;
         }
@@ -692,34 +749,39 @@ QList<SearchResult> SearchEngine::Search(
 
       // Cross-field multi-word matching: every token must match in at least
       // one of title, keywords, or subtitle.
-      if (base_score < 0 && query_tokens.size() >= 2) {
+      if (!base_score.has_value() && query_tokens.size() >= 2) {
         int cross_score = 0;
         bool all_matched = true;
         QList<int> title_positions;
 
         for (const QString& tok : query_tokens) {
-          int best_tok = -1;
+          std::optional<int> best_tok;
+          auto update_tok = [&](int s) {
+            if (!best_tok.has_value() || s > *best_tok) {
+              best_tok = s;
+            }
+          };
           if (auto tm = FuzzyMatchString(tok, item.title)) {
-            best_tok = tm->score;
+            update_tok(tm->score);
             for (int p : tm->positions) {
               title_positions.append(p);
             }
           }
           if (!item.keywords.isEmpty()) {
             if (auto km = FuzzyMatchString(tok, item.keywords)) {
-              best_tok = std::max(best_tok, km->score - 15);
+              update_tok(km->score - 15);
             }
           }
           if (!item.subtitle.isEmpty()) {
             if (auto sm = FuzzyMatchString(tok, item.subtitle)) {
-              best_tok = std::max(best_tok, sm->score - 35);
+              update_tok(sm->score - 35);
             }
           }
-          if (best_tok < 0) {
+          if (!best_tok.has_value()) {
             all_matched = false;
             break;
           }
-          cross_score += best_tok;
+          cross_score += *best_tok;
         }
 
         if (all_matched) {
@@ -727,12 +789,12 @@ QList<SearchResult> SearchEngine::Search(
           title_positions.erase(
               std::unique(title_positions.begin(), title_positions.end()),
               title_positions.end());
-          base_score = std::max(0, cross_score - 25);
+          base_score = cross_score - 25;
           positions = std::move(title_positions);
         }
       }
 
-      if (base_score < 0) {
+      if (!base_score.has_value()) {
         continue;
       }
 
@@ -741,7 +803,7 @@ QList<SearchResult> SearchEngine::Search(
       }
 
       int total_score =
-          base_score + bonus + ComputeBoost(item.id, lower_query, now_epoch);
+          *base_score + bonus + ComputeBoost(item.id, lower_query, now_epoch);
       QString section = section_override.isEmpty() ? SectionForKind(item.kind)
                                                    : section_override;
       local_matches.append(
@@ -792,6 +854,12 @@ QList<SearchResult> SearchEngine::Search(
     for (const QString& sec : section_order) {
       results.append(grouped[sec]);
     }
+  }
+
+  if (schemeless_url_item.has_value()) {
+    const int url_score = local_matches.isEmpty() ? 9000 : 400;
+    results.append(SearchResult{std::move(*schemeless_url_item), url_score, {},
+                                QStringLiteral("Web")});
   }
 
   const Quicklink* fallback = nullptr;
@@ -868,18 +936,20 @@ QList<SearchResult> SearchEngine::SearchClipboard(QStringView filter) const {
 
   for (qsizetype i = 0; i < clipboard_items_.size(); ++i) {
     const CatalogItem& item = clipboard_items_[i];
-    int score = -1;
+    std::optional<int> score;
     QList<int> positions;
     if (auto m = FuzzyMatchString(q, item.title)) {
       score = m->score + 20;
       positions = std::move(m->positions);
     }
     if (auto full_m = FuzzyMatchString(q, item.keywords)) {
-      score = std::max(score, full_m->score);
+      if (!score.has_value() || full_m->score > *score) {
+        score = full_m->score;
+      }
     }
-    if (score >= 0) {
+    if (score.has_value()) {
       // Slightly prefer newer entries on tie.
-      out.append(SearchResult{item, score * 10 - static_cast<int>(i),
+      out.append(SearchResult{item, *score * 10 - static_cast<int>(i),
                               std::move(positions),
                               QStringLiteral("Clipboard History")});
     }

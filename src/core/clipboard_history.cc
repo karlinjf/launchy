@@ -1,6 +1,5 @@
 #include "core/clipboard_history.h"
 
-#include <QRegularExpression>
 #include <algorithm>
 
 namespace launchy {
@@ -8,16 +7,77 @@ namespace {
 
 constexpr qsizetype kMaxRecordedChars = 65536;
 constexpr qsizetype kMaxTitleChars = 90;
+constexpr qsizetype kMaxTitleScanChars = 256;
+
+QString SafeLeft(const QString& s, qsizetype max_chars) {
+  if (s.size() <= max_chars) {
+    return s;
+  }
+  qsizetype cut = max_chars;
+  if (cut > 0 && s[cut - 1].isHighSurrogate()) {
+    --cut;
+  }
+  return s.left(cut);
+}
 
 QString MakeSingleLineTitle(const QString& text) {
-  static const QRegularExpression ws_re(QStringLiteral("\\s+"));
-  QString single = text;
-  single.replace(ws_re, QStringLiteral(" "));
-  single = single.trimmed();
+  QString single;
+  single.reserve(std::min<qsizetype>(text.size(), kMaxTitleChars + 1));
+  bool pending_space = false;
+  const qsizetype limit = std::min<qsizetype>(text.size(), kMaxTitleScanChars);
+  for (qsizetype i = 0; i < limit; ++i) {
+    const QChar ch = text[i];
+    if (ch.isSpace()) {
+      if (!single.isEmpty()) {
+        pending_space = true;
+      }
+      continue;
+    }
+    if (pending_space) {
+      single.append(u' ');
+      pending_space = false;
+      if (single.size() > kMaxTitleChars) {
+        break;
+      }
+    }
+    single.append(ch);
+    if (single.size() > kMaxTitleChars) {
+      break;
+    }
+  }
   if (single.size() > kMaxTitleChars) {
-    single = single.left(kMaxTitleChars - 1) + QStringLiteral("…");
+    return SafeLeft(single, kMaxTitleChars - 1) + QStringLiteral("…");
   }
   return single;
+}
+
+bool ContainsPemPrivateKey(QStringView text) {
+  constexpr QLatin1StringView kBegin("-----BEGIN ");
+  constexpr QLatin1StringView kEnd(" PRIVATE KEY-----");
+  qsizetype pos = 0;
+  while ((pos = text.indexOf(kBegin, pos)) >= 0) {
+    const qsizetype line_end = text.indexOf(u'\n', pos);
+    const QStringView header =
+        (line_end >= 0) ? text.mid(pos, line_end - pos) : text.mid(pos);
+    if (header.contains(kEnd)) {
+      return true;
+    }
+    pos += kBegin.size();
+  }
+  return false;
+}
+
+void SecureWipeString(QString& s) {
+  if (s.isEmpty()) {
+    return;
+  }
+  s.detach();
+  static_assert(sizeof(QChar) == sizeof(char16_t));
+  volatile char16_t* ptr = reinterpret_cast<volatile char16_t*>(s.data());
+  for (qsizetype i = 0; i < s.size(); ++i) {
+    ptr[i] = 0;
+  }
+  s.clear();
 }
 
 QString FormatRelativeTime(int64_t age_secs) {
@@ -36,8 +96,13 @@ QString FormatRelativeTime(int64_t age_secs) {
 ClipboardHistory::ClipboardHistory(int max_entries)
     : max_entries_(std::clamp(max_entries, 10, 200)) {}
 
+ClipboardHistory::~ClipboardHistory() { Clear(); }
+
 bool ClipboardHistory::Record(QStringView text, int64_t now_epoch) {
   if (text.isEmpty() || text.size() > kMaxRecordedChars) {
+    return false;
+  }
+  if (ContainsPemPrivateKey(text)) {
     return false;
   }
   const QString str = text.toString();
@@ -61,6 +126,9 @@ bool ClipboardHistory::Record(QStringView text, int64_t now_epoch) {
   entries_.prepend(std::move(entry));
 
   if (entries_.size() > max_entries_) {
+    for (qsizetype i = max_entries_; i < entries_.size(); ++i) {
+      SecureWipeString(entries_[i].text);
+    }
     entries_.resize(max_entries_);
   }
   return true;
@@ -69,6 +137,7 @@ bool ClipboardHistory::Record(QStringView text, int64_t now_epoch) {
 bool ClipboardHistory::RemoveById(const QString& item_id) {
   for (qsizetype i = 0; i < entries_.size(); ++i) {
     if (entries_[i].id == item_id) {
+      SecureWipeString(entries_[i].text);
       entries_.removeAt(i);
       return true;
     }
@@ -76,11 +145,19 @@ bool ClipboardHistory::RemoveById(const QString& item_id) {
   return false;
 }
 
-void ClipboardHistory::Clear() { entries_.clear(); }
+void ClipboardHistory::Clear() {
+  for (ClipboardEntry& e : entries_) {
+    SecureWipeString(e.text);
+  }
+  entries_.clear();
+}
 
 void ClipboardHistory::SetMaxEntries(int max_entries) {
   max_entries_ = std::clamp(max_entries, 10, 200);
   if (entries_.size() > max_entries_) {
+    for (qsizetype i = max_entries_; i < entries_.size(); ++i) {
+      SecureWipeString(entries_[i].text);
+    }
     entries_.resize(max_entries_);
   }
 }
@@ -102,7 +179,7 @@ QList<CatalogItem> ClipboardHistory::ToCatalogItems(int64_t now_epoch) const {
     item.id = e.id;
     item.title = MakeSingleLineTitle(e.text);
     item.subtitle = stats;
-    item.keywords = e.text.left(512);
+    item.keywords = SafeLeft(e.text, 512);
     item.target = e.text;
     item.copy_text = e.text;
     item.icon_name = QStringLiteral("builtin:clipboard");

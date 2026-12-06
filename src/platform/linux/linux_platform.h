@@ -22,6 +22,7 @@ class LinuxPlatform final : public Platform {
 
   QStringList GetApplicationWatchDirectories() const override;
   QString RecentFilesWatchPath() const override;
+  QStringList GetBookmarkWatchPaths() const override;
 
   bool LaunchItem(const CatalogItem& item,
                   QStringView action_id) const override;

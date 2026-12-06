@@ -212,6 +212,9 @@ constexpr CityEntry kCityRegionOverrides[] = {
     {"menominee mi", "America/Chicago", "Menominee, MI"},
     {"st george ut", "America/Denver", "St. George, UT"},
     {"santa fe nm", "America/Denver", "Santa Fe, NM"},
+    {"lima pe", "America/Lima", "Lima, Peru"},
+    {"charlottetown pe", "America/Halifax", "Charlottetown, PE"},
+    {"berlin de", "Europe/Berlin", "Berlin, Germany"},
 };
 
 constexpr RegionEntry kRegions[] = {
@@ -480,7 +483,6 @@ constexpr RegionEntry kRegions[] = {
     {"cl", "America/Santiago", "Chile", "Chile", true, true},
     {"colombia", "America/Bogota", "Colombia", "Colombia", true, true},
     {"peru", "America/Lima", "Peru", "Peru", true, true},
-    {"pe", "America/Lima", "Peru", "Peru", false, true},
     {"venezuela", "America/Caracas", "Venezuela", "Venezuela", true, true},
     {"uruguay", "America/Montevideo", "Uruguay", "Uruguay", true, true},
     {"uy", "America/Montevideo", "Uruguay", "Uruguay", true, true},

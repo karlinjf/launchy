@@ -1,6 +1,15 @@
 #include "platform/linux/desktop_entry_parser.h"
 
+#ifndef Q_OS_WIN
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#endif
+
 #include <QFile>
+#include <QFileInfo>
 #include <QStringList>
 
 namespace launchy {
@@ -25,14 +34,31 @@ QStringList ParseExecArgv(QStringView exec_line) {
   QString current;
   bool in_token = false;
   bool in_double_quotes = false;
+  bool in_single_quotes = false;
+
+  auto unescape_desktop_char = [](QChar next) -> QChar {
+    if (next == u's') return u' ';
+    if (next == u'n') return u'\n';
+    if (next == u't') return u'\t';
+    if (next == u'r') return u'\r';
+    return next;
+  };
 
   for (qsizetype i = 0; i < exec_line.size(); ++i) {
     QChar ch = exec_line[i];
     if (in_double_quotes) {
       if (ch == u'\\' && i + 1 < exec_line.size()) {
-        current.append(exec_line[++i]);
+        current.append(unescape_desktop_char(exec_line[++i]));
       } else if (ch == u'"') {
         in_double_quotes = false;
+      } else {
+        current.append(ch);
+      }
+      continue;
+    }
+    if (in_single_quotes) {
+      if (ch == u'\'') {
+        in_single_quotes = false;
       } else {
         current.append(ch);
       }
@@ -51,19 +77,10 @@ QStringList ParseExecArgv(QStringView exec_line) {
     in_token = true;
     if (ch == u'"') {
       in_double_quotes = true;
+    } else if (ch == u'\'') {
+      in_single_quotes = true;
     } else if (ch == u'\\' && i + 1 < exec_line.size()) {
-      QChar next = exec_line[++i];
-      if (next == u's') {
-        current.append(u' ');
-      } else if (next == u'n') {
-        current.append(u'\n');
-      } else if (next == u't') {
-        current.append(u'\t');
-      } else if (next == u'r') {
-        current.append(u'\r');
-      } else {
-        current.append(next);
-      }
+      current.append(unescape_desktop_char(exec_line[++i]));
     } else {
       current.append(ch);
     }
@@ -82,9 +99,7 @@ QStringList ParseExecArgv(QStringView exec_line) {
   QStringList argv;
   argv.reserve(raw_tokens.size());
   for (const QString& tok : raw_tokens) {
-    if (tok.size() == 2 && tok[0] == u'%' && is_field_code(tok[1])) {
-      continue;
-    }
+    bool has_field_code = false;
     QString cleaned;
     cleaned.reserve(tok.size());
     for (qsizetype i = 0; i < tok.size(); ++i) {
@@ -96,13 +111,13 @@ QStringList ParseExecArgv(QStringView exec_line) {
           continue;
         }
         if (is_field_code(code)) {
-          ++i;
-          continue;
+          has_field_code = true;
+          break;
         }
       }
       cleaned.append(tok[i]);
     }
-    if (!cleaned.isEmpty()) {
+    if (!has_field_code && !cleaned.isEmpty()) {
       argv.append(std::move(cleaned));
     }
   }
@@ -295,11 +310,54 @@ std::optional<CatalogItem> ParseDesktopEntryFile(
     const QString& file_path, QStringView desktop_id,
     QStringView current_desktop,
     const std::function<bool(QStringView)>& executable_exists) {
-  QFile file(file_path);
-  if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+  constexpr qint64 kMaxDesktopEntryBytes = 256 * 1024;
+  QByteArray raw;
+#ifdef Q_OS_WIN
+  const QFileInfo info(file_path);
+  if (!info.isFile() || info.size() > kMaxDesktopEntryBytes) {
     return std::nullopt;
   }
-  QString content = QString::fromUtf8(file.readAll());
+  QFile file(file_path);
+  if (!file.open(QIODevice::ReadOnly)) {
+    return std::nullopt;
+  }
+  raw = file.read(kMaxDesktopEntryBytes + 1);
+  if (raw.size() > kMaxDesktopEntryBytes) {
+    return std::nullopt;
+  }
+#else
+  const QByteArray encoded = QFile::encodeName(file_path);
+  const int fd = ::open(encoded.constData(), O_RDONLY | O_NONBLOCK);
+  if (fd < 0) {
+    return std::nullopt;
+  }
+  struct stat st {};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+      st.st_size > kMaxDesktopEntryBytes) {
+    ::close(fd);
+    return std::nullopt;
+  }
+  char buf[8192];
+  while (raw.size() <= kMaxDesktopEntryBytes) {
+    const ssize_t n = ::read(fd, buf, sizeof(buf));
+    if (n > 0) {
+      raw.append(buf, static_cast<qsizetype>(n));
+    } else if (n == 0) {
+      break;
+    } else if (errno == EINTR) {
+      continue;
+    } else {
+      ::close(fd);
+      return std::nullopt;
+    }
+  }
+  ::close(fd);
+  if (raw.size() > kMaxDesktopEntryBytes) {
+    return std::nullopt;
+  }
+#endif
+  raw.replace("\r\n", "\n");
+  QString content = QString::fromUtf8(raw);
   return ParseDesktopEntryContent(content, file_path, desktop_id,
                                   current_desktop, executable_exists);
 }

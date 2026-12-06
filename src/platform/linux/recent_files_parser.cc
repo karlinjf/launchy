@@ -1,5 +1,13 @@
 #include "platform/linux/recent_files_parser.h"
 
+#ifndef Q_OS_WIN
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#endif
+
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -99,11 +107,53 @@ QList<CatalogItem> ParseRecentlyUsedXbel(
 
 QList<CatalogItem> ParseRecentlyUsedXbelFile(const QString& file_path,
                                              int max_items) {
-  QFile file(file_path);
-  if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+  constexpr qint64 kMaxXbelBytes = 10LL * 1024 * 1024;
+  QByteArray raw;
+#ifdef Q_OS_WIN
+  const QFileInfo info(file_path);
+  if (!info.isFile() || info.size() > kMaxXbelBytes) {
     return {};
   }
-  QString content = QString::fromUtf8(file.readAll());
+  QFile file(file_path);
+  if (!file.open(QIODevice::ReadOnly)) {
+    return {};
+  }
+  raw = file.read(kMaxXbelBytes + 1);
+  if (raw.size() > kMaxXbelBytes) {
+    return {};
+  }
+#else
+  const QByteArray encoded = QFile::encodeName(file_path);
+  const int fd = ::open(encoded.constData(), O_RDONLY | O_NONBLOCK);
+  if (fd < 0) {
+    return {};
+  }
+  struct stat st {};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+      st.st_size > kMaxXbelBytes) {
+    ::close(fd);
+    return {};
+  }
+  char buf[16384];
+  while (raw.size() <= kMaxXbelBytes) {
+    const ssize_t n = ::read(fd, buf, sizeof(buf));
+    if (n > 0) {
+      raw.append(buf, static_cast<qsizetype>(n));
+    } else if (n == 0) {
+      break;
+    } else if (errno == EINTR) {
+      continue;
+    } else {
+      ::close(fd);
+      return {};
+    }
+  }
+  ::close(fd);
+  if (raw.size() > kMaxXbelBytes) {
+    return {};
+  }
+#endif
+  QString content = QString::fromUtf8(raw);
   return ParseRecentlyUsedXbel(
       content, [](const QString& path) { return QFileInfo::exists(path); },
       max_items);

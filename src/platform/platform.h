@@ -28,6 +28,7 @@ class Platform {
 
   virtual QStringList GetApplicationWatchDirectories() const = 0;
   virtual QString RecentFilesWatchPath() const = 0;
+  virtual QStringList GetBookmarkWatchPaths() const = 0;
 
   virtual bool LaunchItem(const CatalogItem& item,
                           QStringView action_id) const = 0;

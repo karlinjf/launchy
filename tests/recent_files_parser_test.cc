@@ -2,6 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <QFile>
+#include <QTemporaryDir>
+
 namespace launchy {
 namespace {
 
@@ -35,6 +38,21 @@ TEST(RecentFilesParserTest, DeduplicatesAndRespectsMaxItems) {
   ASSERT_EQ(items.size(), 2);
   EXPECT_EQ(items[0].target, "/home/user/c.txt");
   EXPECT_EQ(items[1].target, "/home/user/b.txt");
+}
+
+TEST(RecentFilesParserTest, RejectsOversizedXbelFile) {
+  QTemporaryDir tmp;
+  ASSERT_TRUE(tmp.isValid());
+
+  const QString big_path = tmp.path() + "/recently-used.xbel";
+  {
+    QFile f(big_path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xbel version=\"1.0\">\n");
+    f.write(QByteArray(10LL * 1024 * 1024 + 4096, ' '));
+    f.write("</xbel>\n");
+  }
+  EXPECT_TRUE(ParseRecentlyUsedXbelFile(big_path, 20).isEmpty());
 }
 
 }  // namespace

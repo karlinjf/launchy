@@ -1,7 +1,9 @@
 #include "core/emoji_catalog.h"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
+#include <optional>
 
 #include "core/fuzzy_matcher.h"
 
@@ -271,8 +273,13 @@ QList<SearchResult> SearchEmojiCatalog(QStringView query, int max_results) {
     const QString name = QString::fromUtf8(e.name);
     const QString kw = QString::fromUtf8(e.keywords);
 
-    int best = -1;
+    std::optional<int> best;
     QList<int> title_positions;
+    auto update_best = [&](int candidate_score) {
+      if (!best.has_value() || candidate_score > *best) {
+        best = candidate_score;
+      }
+    };
 
     if (name.compare(filter, Qt::CaseInsensitive) == 0) {
       best = 400;
@@ -287,17 +294,17 @@ QList<SearchResult> SearchEmojiCatalog(QStringView query, int max_results) {
     const QStringList kw_tokens = kw.split(u' ', Qt::SkipEmptyParts);
     for (const QString& tok : kw_tokens) {
       if (tok == lower_filter) {
-        best = std::max(best, 340);
+        update_best(340);
       } else if (tok.startsWith(lower_filter)) {
-        best = std::max(best, 280);
+        update_best(280);
       }
     }
     if (auto km = FuzzyMatchString(filter, kw)) {
-      best = std::max(best, km->score);
+      update_best(km->score);
     }
 
-    if (best >= 0) {
-      out.append(MakeEmojiResult(e, best, std::move(title_positions)));
+    if (best.has_value()) {
+      out.append(MakeEmojiResult(e, *best, std::move(title_positions)));
     }
   }
 

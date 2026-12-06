@@ -312,5 +312,97 @@ TEST(SearchEngineTest, ClipboardDisabledEmptyTabChainingAndDirectUrls) {
   EXPECT_EQ(url_res[0].item.target, "https://example.com/docs");
 }
 
+TEST(SearchEngineTest,
+     PreservesNegativeScoreMatchesAndRanksLocalAboveSchemelessUrl) {
+  SearchEngine engine;
+  engine.SetQuicklinks({});
+  CatalogItem long_app = MakeApp("app:long", "App");
+  long_app.subtitle =
+      QString(120, u'x') + QStringLiteral("z") + QString(5, u'y') +
+      QStringLiteral("q");
+  engine.SetApplications({long_app});
+
+  auto late_res = engine.Search(u"zq", std::nullopt, false, 1000);
+  ASSERT_FALSE(late_res.isEmpty());
+  EXPECT_EQ(late_res[0].item.id, "app:long");
+  EXPECT_LT(late_res[0].score, 0);
+
+  // Local app matching a schemeless domain-like query beats schemeless URL,
+  // while explicit https:// stays first.
+  engine.SetApplications({MakeApp("app:readme", "readme.io")});
+  auto schemeless = engine.Search(u"readme.io", std::nullopt, false, 1000);
+  ASSERT_GE(schemeless.size(), 2);
+  EXPECT_EQ(schemeless[0].item.id, "app:readme");
+  bool found_url = false;
+  for (const auto& r : schemeless) {
+    if (r.item.kind == ItemKind::kUrl) {
+      found_url = true;
+      EXPECT_LT(r.score, schemeless[0].score);
+    }
+  }
+  EXPECT_TRUE(found_url);
+
+  auto explicit_url =
+      engine.Search(u"https://readme.io", std::nullopt, false, 1000);
+  ASSERT_FALSE(explicit_url.isEmpty());
+  EXPECT_EQ(explicit_url[0].item.kind, ItemKind::kUrl);
+}
+
+TEST(SearchEngineTest,
+     ValidatesQuicklinksFallsThroughClipPrefixAndNormalizesPathIds) {
+  SearchEngine engine;
+  engine.SetQuicklinks({
+      {"ql:bad", "Bad", "bad", "javascript:alert(1)", "builtin:web"},
+      {"ql:good", "Good", "good", "https://example.com/?q={query}",
+       "builtin:web"},
+  });
+  auto bad_ql = engine.Search(u"bad test", std::nullopt, false, 1000);
+  ASSERT_FALSE(bad_ql.isEmpty());
+  EXPECT_NE(bad_ql[0].item.id, "ql:bad:run");
+
+  // "clip " / "clipboard " falls through to normal search if 0 clipboard items
+  // match, while "clip" alone lists clipboard history.
+  CatalogItem clip;
+  clip.id = QStringLiteral("clip:1");
+  clip.title = QStringLiteral("cmake --build");
+  clip.keywords = QStringLiteral("cmake --build");
+  clip.target = QStringLiteral("cmake --build");
+  clip.copy_text = QStringLiteral("cmake --build");
+  clip.kind = ItemKind::kClipboard;
+  engine.SetClipboardItems({clip});
+  engine.SetApplications({MakeApp("app:clipart", "Clip Art Studio")});
+
+  auto clip_empty_tail = engine.Search(u"clip", std::nullopt, false, 1000);
+  ASSERT_EQ(clip_empty_tail.size(), 1);
+  EXPECT_EQ(clip_empty_tail[0].item.kind, ItemKind::kClipboard);
+
+  auto clip_fallthrough = engine.Search(u"clip art", std::nullopt, false, 1000);
+  ASSERT_FALSE(clip_fallthrough.isEmpty());
+  EXPECT_EQ(clip_fallthrough[0].item.id, "app:clipart");
+
+  // path:... IDs normalize to file:... for boost and recent matching.
+  CatalogItem cat_file;
+  cat_file.id = QStringLiteral("file:/tmp/report.pdf");
+  cat_file.title = QStringLiteral("report.pdf");
+  cat_file.target = QStringLiteral("/tmp/report.pdf");
+  cat_file.kind = ItemKind::kFile;
+
+  CatalogItem other_file;
+  other_file.id = QStringLiteral("file:/tmp/report_old.pdf");
+  other_file.title = QStringLiteral("report_old.pdf");
+  other_file.target = QStringLiteral("/tmp/report_old.pdf");
+  other_file.kind = ItemKind::kFile;
+
+  engine.SetCatalogFiles({other_file, cat_file});
+
+  CatalogItem path_launched = cat_file;
+  path_launched.id = QStringLiteral("path:/tmp/report.pdf");
+  engine.RecordLaunch(u"rep", path_launched, 1000);
+
+  auto boosted = engine.Search(u"rep", std::nullopt, false, 1005);
+  ASSERT_FALSE(boosted.isEmpty());
+  EXPECT_EQ(boosted[0].item.id, "file:/tmp/report.pdf");
+}
+
 }  // namespace
 }  // namespace launchy

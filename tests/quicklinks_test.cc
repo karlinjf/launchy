@@ -91,12 +91,36 @@ TEST(QuicklinksTest,
 }
 
 TEST(QuicklinksTest, NormalizeDirectUrlAndIsAllowedWebUrl) {
+  EXPECT_EQ(NormalizeDirectUrl(u"example.com"), "https://example.com");
+  EXPECT_EQ(NormalizeDirectUrl(u"docs.qt.io"), "https://docs.qt.io");
   EXPECT_EQ(NormalizeDirectUrl(u"example.com/path"),
             "https://example.com/path");
   EXPECT_EQ(NormalizeDirectUrl(u"www.example.com"), "https://www.example.com");
+  EXPECT_EQ(NormalizeDirectUrl(u"https://launchy.net"),
+            "https://launchy.net");
   EXPECT_EQ(NormalizeDirectUrl(u"http://localhost:8080"),
             "http://localhost:8080");
   EXPECT_FALSE(NormalizeDirectUrl(u"hello world").has_value());
+
+  // Common local file extensions must not promote schemeless domains unless
+  // scheme, www., or /path is present.
+  EXPECT_FALSE(NormalizeDirectUrl(u"notes.md").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"archive.zip").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"main.cc").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"script.sh").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"config.json").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"movie.mov").has_value());
+  EXPECT_EQ(NormalizeDirectUrl(u"notes.md/view"), "https://notes.md/view");
+  EXPECT_EQ(NormalizeDirectUrl(u"www.notes.md"), "https://www.notes.md");
+
+  // Invalid domain labels and control chars/whitespace rejected.
+  EXPECT_FALSE(NormalizeDirectUrl(u"example..com").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u".example.com").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"example.com.").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"-bad.com").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"bad-.com").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"foo\x01.com").has_value());
+  EXPECT_FALSE(NormalizeDirectUrl(u"foo\n.com").has_value());
 
   EXPECT_TRUE(IsAllowedWebUrl(u"https://www.google.com/search?q={query}"));
   EXPECT_TRUE(IsAllowedWebUrl(u"http://example.com/test"));
@@ -105,6 +129,12 @@ TEST(QuicklinksTest, NormalizeDirectUrlAndIsAllowedWebUrl) {
   EXPECT_FALSE(IsAllowedWebUrl(u"data:text/html,<h1>x</h1>"));
   EXPECT_FALSE(IsAllowedWebUrl(u"https://"));
   EXPECT_FALSE(IsAllowedWebUrl(u"not a url"));
+  EXPECT_FALSE(IsAllowedWebUrl(u"https://example.com/a b"));
+  EXPECT_FALSE(IsAllowedWebUrl(u"https://example.com/\x01"));
+  EXPECT_FALSE(IsAllowedWebUrl(u"https://example.com/\x7f"));
+  EXPECT_FALSE(IsAllowedWebUrl(u"https://{query}.example.com/"));
+  EXPECT_FALSE(IsAllowedWebUrl(u"https://user:{query}@example.com/"));
+  EXPECT_FALSE(IsAllowedWebUrl(u"{query}://example.com/"));
 }
 
 }  // namespace

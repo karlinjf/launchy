@@ -67,6 +67,7 @@ class SettingsDialog : public QDialog {
  public slots:
   void SetShortcutStatus(const QString& status);
   void ShowHotkeyNotice(const QString& message);
+  void SetGlobalHotkey(const QString& hotkey);
 
  signals:
   void ConfigureHotkeyRequested();

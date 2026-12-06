@@ -34,6 +34,7 @@
 #include <QWindow>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -359,7 +360,7 @@ void LauncherWindow::SyncWatchPaths() {
     QString expanded = spec.path;
     if (expanded == "~") {
       expanded = QDir::homePath();
-    } else if (expanded.startsWith("~/")) {
+    } else if (expanded.startsWith("~/") || expanded.startsWith("~\\")) {
       expanded = QDir::homePath() + expanded.mid(1);
     }
     if (QFileInfo::exists(expanded)) {
@@ -367,15 +368,13 @@ void LauncherWindow::SyncWatchPaths() {
     }
   }
   if (config_.index_bookmarks) {
-    const QString config_home = QDir::homePath() + "/.config";
-    for (const QString& browser_dir :
-         {config_home + "/google-chrome", config_home + "/chromium",
-          config_home + "/BraveSoftware/Brave-Browser"}) {
+    for (const QString& browser_dir : platform_->GetBookmarkWatchPaths()) {
       QDir bdir(browser_dir);
       if (!bdir.exists()) continue;
       for (const QFileInfo& prof :
            bdir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        QString bm_path = prof.absoluteFilePath() + "/Bookmarks";
+        const QString bm_path =
+            prof.absoluteFilePath() + QStringLiteral("/Bookmarks");
         if (QFileInfo::exists(bm_path)) {
           watcher_.addPath(bm_path);
         }
@@ -384,12 +383,14 @@ void LauncherWindow::SyncWatchPaths() {
   }
   if (config_.index_recent_files) {
     const QString recent_path = platform_->RecentFilesWatchPath();
-    const QString recent_parent = QFileInfo(recent_path).absolutePath();
-    if (QFileInfo::exists(recent_parent)) {
-      watcher_.addPath(recent_parent);
-    }
-    if (QFileInfo::exists(recent_path)) {
-      watcher_.addPath(recent_path);
+    if (!recent_path.isEmpty()) {
+      const QString recent_parent = QFileInfo(recent_path).absolutePath();
+      if (QFileInfo::exists(recent_parent)) {
+        watcher_.addPath(recent_parent);
+      }
+      if (QFileInfo::exists(recent_path)) {
+        watcher_.addPath(recent_path);
+      }
     }
   }
 }
@@ -496,33 +497,22 @@ void LauncherWindow::SetupPortalAppearanceListener() {
     watcher->deleteLater();
     QDBusPendingReply<QDBusVariant> reply = *watcher;
     if (!reply.isValid()) return;
-    const uint val = reply.value().variant().toUInt();
-    if (val == 1) {
-      portal_dark_hint_ = true;
-    } else if (val == 2) {
-      portal_dark_hint_ = false;
-    } else {
-      portal_dark_hint_.reset();
-    }
-    if (config_.theme_mode == ThemeMode::kSystem) {
-      ApplyTheme();
-      update();
-    }
+    ApplyPortalColorScheme(reply.value());
   });
 #endif
 }
 
 #ifndef Q_OS_WIN
-void LauncherWindow::OnPortalSettingChanged(const QString& ns,
-                                            const QString& key,
-                                            const QDBusVariant& value) {
-  if (ns != "org.freedesktop.appearance" || key != "color-scheme") {
-    return;
+void LauncherWindow::ApplyPortalColorScheme(const QDBusVariant& value) {
+  QVariant inner = value.variant();
+  if (inner.canConvert<QDBusVariant>()) {
+    inner = inner.value<QDBusVariant>().variant();
   }
-  const uint val = value.variant().toUInt();
-  if (val == 1) {
+  bool ok = false;
+  const uint val = inner.toUInt(&ok);
+  if (ok && val == 1) {
     portal_dark_hint_ = true;
-  } else if (val == 2) {
+  } else if (ok && val == 2) {
     portal_dark_hint_ = false;
   } else {
     portal_dark_hint_.reset();
@@ -531,6 +521,15 @@ void LauncherWindow::OnPortalSettingChanged(const QString& ns,
     ApplyTheme();
     update();
   }
+}
+
+void LauncherWindow::OnPortalSettingChanged(const QString& ns,
+                                            const QString& key,
+                                            const QDBusVariant& value) {
+  if (ns != "org.freedesktop.appearance" || key != "color-scheme") {
+    return;
+  }
+  ApplyPortalColorScheme(value);
 }
 #endif
 
@@ -551,13 +550,55 @@ void LauncherWindow::OnClipboardChanged() {
   if (!config_.enable_clipboard_history) {
     return;
   }
+#ifdef Q_OS_WIN
+  static const UINT fmt_exclude_monitor =
+      ::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+  static const UINT fmt_viewer_ignore =
+      ::RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
+  static const UINT fmt_can_history =
+      ::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+  if ((fmt_exclude_monitor != 0 &&
+       ::IsClipboardFormatAvailable(fmt_exclude_monitor) != FALSE) ||
+      (fmt_viewer_ignore != 0 &&
+       ::IsClipboardFormatAvailable(fmt_viewer_ignore) != FALSE)) {
+    return;
+  }
+  if (fmt_can_history != 0 &&
+      ::IsClipboardFormatAvailable(fmt_can_history) != FALSE) {
+    if (::OpenClipboard(nullptr) != FALSE) {
+      bool block = false;
+      HANDLE h = ::GetClipboardData(fmt_can_history);
+      if (h) {
+        const SIZE_T sz = ::GlobalSize(h);
+        if (sz >= sizeof(DWORD)) {
+          const void* ptr = ::GlobalLock(h);
+          if (ptr) {
+            DWORD val = 0;
+            std::memcpy(&val, ptr, sizeof(DWORD));
+            ::GlobalUnlock(h);
+            if (val == 0) {
+              block = true;
+            }
+          }
+        }
+      }
+      ::CloseClipboard();
+      if (block) return;
+    }
+  }
+#endif
   const QClipboard* cb = QGuiApplication::clipboard();
   if (!cb) return;
   const QMimeData* mime = cb->mimeData();
   if (!mime) return;
   if (mime->hasFormat(QStringLiteral("x-kde-passwordManagerHint")) ||
+      mime->hasFormat(QStringLiteral("x-kde-clipboard-ignored")) ||
       mime->hasFormat(QStringLiteral("application/x-keepass")) ||
-      mime->hasFormat(QStringLiteral("application/x-bitwarden"))) {
+      mime->hasFormat(QStringLiteral("application/x-keepassxc")) ||
+      mime->hasFormat(QStringLiteral("application/x-bitwarden")) ||
+      mime->hasFormat(QStringLiteral("application/x-1password")) ||
+      mime->hasFormat(QStringLiteral("org.nspasteboard.ConcealedType")) ||
+      mime->hasFormat(QStringLiteral("org.nspasteboard.TransientType"))) {
     return;
   }
   const QString text = cb->text();
@@ -673,44 +714,62 @@ void LauncherWindow::ApplyTheme() {
 }
 
 void LauncherWindow::StartAsyncCatalogScan() {
-  if (scan_in_progress_) return;
+  if (scan_in_progress_) {
+    rescan_pending_ = true;
+    return;
+  }
   scan_in_progress_ = true;
+  rescan_pending_ = false;
 
-  QPointer<LauncherWindow> self(this);
+  struct CatalogScanResult {
+    QList<CatalogItem> apps;
+    QList<CatalogItem> files;
+    QList<CatalogItem> recent_files;
+    QList<CatalogItem> bookmarks;
+    bool completed = false;
+  };
+
+  auto results = std::make_shared<CatalogScanResult>();
   Platform* raw_platform = platform_.get();
   const AppConfig config_copy = config_;
-  QThread* worker = QThread::create([self, raw_platform, config_copy]() {
+  QThread* worker = QThread::create([raw_platform, config_copy, results]() {
     auto interrupted = []() {
       return QThread::currentThread()->isInterruptionRequested();
     };
     if (interrupted()) return;
-    QList<CatalogItem> apps = raw_platform->ScanApplications();
+    results->apps = raw_platform->ScanApplications();
     if (interrupted()) return;
-    QList<CatalogItem> files =
+    results->files =
         raw_platform->ScanUserCatalog(config_copy.catalog_directories, 4000);
     if (interrupted()) return;
-    QList<CatalogItem> recent_files = config_copy.index_recent_files
-                                          ? raw_platform->ScanRecentFiles(80)
-                                          : QList<CatalogItem>{};
+    results->recent_files = config_copy.index_recent_files
+                                ? raw_platform->ScanRecentFiles(80)
+                                : QList<CatalogItem>{};
     if (interrupted()) return;
-    QList<CatalogItem> bookmarks = config_copy.index_bookmarks
-                                       ? raw_platform->ScanBookmarks()
-                                       : QList<CatalogItem>{};
+    results->bookmarks = config_copy.index_bookmarks
+                             ? raw_platform->ScanBookmarks()
+                             : QList<CatalogItem>{};
     if (interrupted()) return;
-
-    QMetaObject::invokeMethod(
-        self.data(),
-        [self, apps = std::move(apps), files = std::move(files),
-         recent = std::move(recent_files),
-         bms = std::move(bookmarks)]() mutable {
-          if (!self) return;
-          self->OnCatalogScanned(std::move(apps), std::move(files),
-                                 std::move(recent), std::move(bms));
-        },
-        Qt::QueuedConnection);
+    results->completed = true;
   });
   scan_thread_ = worker;
   connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  connect(worker, &QThread::finished, this, [this, worker, results]() {
+    if (scan_thread_ == worker) {
+      scan_thread_.clear();
+    }
+    if (worker->isInterruptionRequested() || !results->completed) {
+      scan_in_progress_ = false;
+      if (rescan_pending_) {
+        rescan_pending_ = false;
+        StartAsyncCatalogScan();
+      }
+      return;
+    }
+    OnCatalogScanned(std::move(results->apps), std::move(results->files),
+                     std::move(results->recent_files),
+                     std::move(results->bookmarks));
+  });
   worker->start();
 }
 
@@ -733,6 +792,10 @@ void LauncherWindow::OnCatalogScanned(QList<CatalogItem> apps,
   if (isVisible()) {
     RefreshSearch();
   }
+  if (rescan_pending_) {
+    rescan_pending_ = false;
+    StartAsyncCatalogScan();
+  }
 }
 
 void LauncherWindow::SetPortalStatus(const QString& status) {
@@ -746,6 +809,14 @@ void LauncherWindow::SetPortalStatus(const QString& status) {
 void LauncherWindow::OnHotkeyConfigureNotice(const QString& message) {
   FlashStatus(message, 6000);
   emit HotkeyConfigureNotice(message);
+}
+
+void LauncherWindow::SetGlobalHotkey(const QString& hotkey) {
+  config_.global_hotkey = hotkey;
+  AppConfig saved = ConfigStore::LoadOrCreateDefault();
+  saved.global_hotkey = hotkey;
+  ConfigStore::Save(saved);
+  emit GlobalHotkeyUpdated(hotkey);
 }
 
 void LauncherWindow::FlashStatus(const QString& text, int duration_ms) {
@@ -840,15 +911,20 @@ void LauncherWindow::ShowLauncher(const QString& source,
   (void)activation_token;
   SetForegroundWindow(reinterpret_cast<HWND>(winId()));
 #else
-  if (!activation_token.isEmpty()) {
-    qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
-  } else {
-    qunsetenv("XDG_ACTIVATION_TOKEN");
+  const bool touch_env = !scan_in_progress_;
+  if (touch_env) {
+    if (!activation_token.isEmpty()) {
+      qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
+    } else {
+      qunsetenv("XDG_ACTIVATION_TOKEN");
+    }
   }
 #endif
   activateWindow();
 #ifndef Q_OS_WIN
-  qunsetenv("XDG_ACTIVATION_TOKEN");
+  if (touch_env) {
+    qunsetenv("XDG_ACTIVATION_TOKEN");
+  }
 #endif
   input_->setFocus(Qt::ActiveWindowFocusReason);
 }
@@ -1146,6 +1222,8 @@ void LauncherWindow::OnSettingsRequested() {
           &SettingsDialog::SetShortcutStatus);
   connect(this, &LauncherWindow::HotkeyConfigureNotice, &dlg,
           &SettingsDialog::ShowHotkeyNotice);
+  connect(this, &LauncherWindow::GlobalHotkeyUpdated, &dlg,
+          &SettingsDialog::SetGlobalHotkey);
   connect(&dlg, &SettingsDialog::RebuildCatalogRequested, this,
           &LauncherWindow::StartAsyncCatalogScan);
   connect(&dlg, &SettingsDialog::ClearClipboardHistoryRequested, this,
@@ -1356,7 +1434,11 @@ void LauncherWindow::ExecuteResult(const SearchResult& res,
 
   const int64_t now = QDateTime::currentSecsSinceEpoch();
   const QString query_str = input_->text();
-  platform_->LaunchItem(item, action_id);
+  const bool ok = platform_->LaunchItem(item, action_id);
+  if (!ok) {
+    FlashStatus(QStringLiteral("Failed to launch item"));
+    return;
+  }
 
   if (action_id == QLatin1StringView("move_to_trash")) {
     StartAsyncCatalogScan();

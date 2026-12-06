@@ -156,6 +156,9 @@ void WinGlobalHotkey::UnregisterCurrentHotkey() {
 }
 
 void WinGlobalHotkey::ConfigureShortcuts() {
+  const bool was_registered = registered_;
+  UnregisterCurrentHotkey();
+
   QDialog dlg;
   dlg.setWindowTitle(QStringLiteral("Configure Global Hotkey"));
   dlg.setMinimumWidth(340);
@@ -183,13 +186,23 @@ void WinGlobalHotkey::ConfigureShortcuts() {
                    &QDialog::reject);
   layout->addWidget(buttons);
 
+  auto restore_previous = [this, was_registered]() {
+    if (was_registered) {
+      if (!RegisterCurrentHotkey()) {
+        emit StatusChanged(QString("Unavailable (%1)").arg(hotkey_));
+      }
+    }
+  };
+
   if (dlg.exec() != QDialog::Accepted) {
+    restore_previous();
     return;
   }
 
   const QString next =
       seq_edit->keySequence().toString(QKeySequence::PortableText);
   if (next.isEmpty()) {
+    restore_previous();
     return;
   }
 
@@ -197,7 +210,9 @@ void WinGlobalHotkey::ConfigureShortcuts() {
   hotkey_ = next;
   if (!RegisterCurrentHotkey()) {
     hotkey_ = prev;
-    RegisterCurrentHotkey();
+    if (!RegisterCurrentHotkey()) {
+      emit StatusChanged(QString("Unavailable (%1)").arg(hotkey_));
+    }
     emit ConfigureNotice(
         QString("Could not bind \"%1\" (already in use or invalid)").arg(next));
     return;

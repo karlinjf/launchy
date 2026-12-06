@@ -1,6 +1,7 @@
 Target amd64-unicode
 Unicode true
 !include "MUI2.nsh"
+!include "LogicLib.nsh"
 
 !ifndef APP_VERSION
   !define APP_VERSION "3.0.0"
@@ -19,6 +20,7 @@ SetCompressor /SOLID lzma
 !define MUI_FINISHPAGE_RUN "$INSTDIR\launchy.exe"
 
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE OnDirectoryLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
@@ -29,13 +31,47 @@ SetCompressor /SOLID lzma
 
 !insertmacro MUI_LANGUAGE "English"
 
+Function .onVerifyInstDir
+  StrLen $0 $INSTDIR
+  ${If} $0 <= 3
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function OnDirectoryLeave
+  StrCpy $0 $INSTDIR "" -1
+  ${If} $0 == "\"
+    StrCpy $INSTDIR $INSTDIR -1
+  ${EndIf}
+  StrCpy $0 $INSTDIR "" -7
+  ${If} $0 != "\Launchy"
+    StrCpy $INSTDIR "$INSTDIR\Launchy"
+  ${EndIf}
+FunctionEnd
+
+!macro StopRunningLaunchy
+  ${If} ${FileExists} "$INSTDIR\launchy.exe"
+    nsExec::ExecToLog '"$INSTDIR\launchy.exe" quit'
+    Pop $0
+    StrCpy $1 0
+    ${DoWhile} $1 < 10
+      ClearErrors
+      FileOpen $0 "$INSTDIR\launchy.exe" a
+      ${IfNot} ${Errors}
+        FileClose $0
+        ${Break}
+      ${EndIf}
+      Sleep 150
+      IntOp $1 $1 + 1
+    ${Loop}
+  ${EndIf}
+!macroend
+
 Section "Launchy (required)" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
 
-  IfFileExists "$INSTDIR\launchy.exe" 0 +3
-    nsExec::ExecToLog '"$INSTDIR\launchy.exe" quit'
-    Sleep 300
+  !insertmacro StopRunningLaunchy
 
   File /r "${DIST_DIR}\*.*"
 
@@ -68,9 +104,7 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
-  IfFileExists "$INSTDIR\launchy.exe" 0 +3
-    nsExec::ExecToLog '"$INSTDIR\launchy.exe" quit'
-    Sleep 300
+  !insertmacro StopRunningLaunchy
 
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Launchy"
   DeleteRegKey HKCU "Software\Launchy"
@@ -80,10 +114,21 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Launchy\Uninstall Launchy.lnk"
   RMDir "$SMPROGRAMS\Launchy"
 
-  RMDir /r "$INSTDIR\plugins"
-  Delete "$INSTDIR\*.dll"
+  StrLen $0 $INSTDIR
+  ${If} $0 > 3
+!ifdef UNINSTALL_LIST
+  !include "${UNINSTALL_LIST}"
+!else
   Delete "$INSTDIR\launchy.exe"
   Delete "$INSTDIR\qt.conf"
+  RMDir "$INSTDIR\plugins\platforms"
+  RMDir "$INSTDIR\plugins\styles"
+  RMDir "$INSTDIR\plugins\sqldrivers"
+  RMDir "$INSTDIR\plugins\imageformats"
+  RMDir "$INSTDIR\plugins\iconengines"
+  RMDir "$INSTDIR\plugins"
+!endif
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
+  ${EndIf}
 SectionEnd

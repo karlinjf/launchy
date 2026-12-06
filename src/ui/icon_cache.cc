@@ -3,7 +3,10 @@
 #include <QColor>
 #ifdef Q_OS_WIN
 #include <QFileIconProvider>
+#else
+#include <sys/stat.h>
 #endif
+#include <QFile>
 #include <QFileInfo>
 #include <QFont>
 #include <QIcon>
@@ -37,6 +40,23 @@ QPixmap DrawBadge(int size, const QColor& bg, const QColor& fg,
   p.setFont(f);
   p.drawText(pm.rect(), Qt::AlignCenter, label);
   return pm;
+}
+
+bool IsSafeAbsoluteIconFile(const QString& path, const QFileInfo& info) {
+  if (!info.isAbsolute() || !info.isFile() || info.isSymLink() ||
+      info.size() <= 0 || info.size() > (2LL * 1024 * 1024)) {
+    return false;
+  }
+#ifndef Q_OS_WIN
+  struct stat st {};
+  const QByteArray encoded = QFile::encodeName(path);
+  if (::lstat(encoded.constData(), &st) != 0 || !S_ISREG(st.st_mode)) {
+    return false;
+  }
+#else
+  (void)path;
+#endif
+  return true;
 }
 
 }  // namespace
@@ -104,7 +124,7 @@ QPixmap IconCache::RenderIcon(const QString& name,
       return DrawBadge(size_px, QColor(59, 130, 246, 200), Qt::white, "DIR");
     }
     QMimeDatabase db;
-    QMimeType mime = db.mimeTypeForFile(path);
+    QMimeType mime = db.mimeTypeForFile(path, QMimeDatabase::MatchExtension);
     QIcon mime_icon = QIcon::fromTheme(mime.iconName());
     if (mime_icon.isNull()) {
       mime_icon = QIcon::fromTheme(mime.genericIconName());
@@ -224,7 +244,7 @@ QPixmap IconCache::RenderIcon(const QString& name,
 
   if (!name.isEmpty()) {
     QFileInfo info(name);
-    if (info.isAbsolute() && info.exists()) {
+    if (IsSafeAbsoluteIconFile(name, info)) {
       QIcon icon(name);
       QPixmap pm = icon.pixmap(size_px, size_px);
       if (!pm.isNull()) {

@@ -74,11 +74,13 @@ class LauncherWindow : public QWidget {
  public slots:
   void SetPortalStatus(const QString& status);
   void OnHotkeyConfigureNotice(const QString& message);
+  void SetGlobalHotkey(const QString& hotkey);
 
  signals:
   void ConfigureHotkeyRequested();
   void PortalStatusChanged(const QString& status);
   void HotkeyConfigureNotice(const QString& message);
+  void GlobalHotkeyUpdated(const QString& hotkey);
   void QuitRequested();
 
  protected:
@@ -113,6 +115,9 @@ class LauncherWindow : public QWidget {
   void SetupTray();
   void SyncClipboardToEngine();
   void SetupPortalAppearanceListener();
+#ifndef Q_OS_WIN
+  void ApplyPortalColorScheme(const QDBusVariant& value);
+#endif
   void SetThemeMode(ThemeMode mode);
   void UpdateTrayThemeChecks();
   void ApplyTheme();
@@ -168,6 +173,7 @@ class LauncherWindow : public QWidget {
   bool show_recent_on_empty_ = false;
   bool dark_mode_ = true;
   bool scan_in_progress_ = false;
+  bool rescan_pending_ = false;
   bool settings_open_ = false;
 
   QElapsedTimer open_timer_;

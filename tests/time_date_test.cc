@@ -372,6 +372,23 @@ TEST(TimeDateTest, HandlesDisambiguationApostrophesLeapDayAndGuards) {
   ASSERT_TRUE(lower_iana.has_value());
   EXPECT_TRUE(lower_iana->title.contains("8:00 PM"));
   EXPECT_TRUE(lower_iana->subtitle.contains("Europe/Paris"));
+
+  // Disambiguated "pe" and "de" city-region overrides.
+  auto lima_pe = EvaluateTimeDate(u"time in lima pe", kRefEpoch);
+  ASSERT_TRUE(lima_pe.has_value());
+  EXPECT_TRUE(lima_pe->title.contains("2:00 PM"));
+  EXPECT_TRUE(lima_pe->subtitle.contains("Lima, Peru"));
+
+  auto charlottetown_pe =
+      EvaluateTimeDate(u"time in charlottetown pe", kRefEpoch);
+  ASSERT_TRUE(charlottetown_pe.has_value());
+  EXPECT_TRUE(charlottetown_pe->title.contains("3:00 PM"));
+  EXPECT_TRUE(charlottetown_pe->subtitle.contains("Charlottetown, PE"));
+
+  auto berlin_de = EvaluateTimeDate(u"time in berlin de", kRefEpoch);
+  ASSERT_TRUE(berlin_de.has_value());
+  EXPECT_TRUE(berlin_de->title.contains("8:00 PM"));
+  EXPECT_TRUE(berlin_de->subtitle.contains("Berlin, Germany"));
 }
 
 }  // namespace

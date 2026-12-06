@@ -107,11 +107,13 @@ TEST(ConfigStoreTest,
       "max_visible_results": 999,
       "clipboard_history_limit": 2,
       "catalog_directories": [
-        {"path": "~/Notes", "max_depth": 50, "extensions": ["TXT", ""], "include_dirs": true}
+        {"path": "//evil/share", "max_depth": 2},
+        {"path": "\\\\evil\\share", "max_depth": 2},
+        {"path": "~/Docs/../Notes", "max_depth": 50, "extensions": ["TXT", ""], "include_dirs": true}
       ],
       "quicklinks": [
         {"id": "q:bad", "name": "Bad", "keyword": "bad", "url_template": "javascript:alert(1)"},
-        {"id": "q:good", "name": "Good", "keyword": "good", "url_template": "https://example.com/?q={query}"}
+        {"id": " q:good ", "name": " Good ", "keyword": " good ", "url_template": " https://example.com/?q={query} "}
       ]
     })JSON";
     f.write(raw_json);
@@ -121,12 +123,17 @@ TEST(ConfigStoreTest,
   EXPECT_EQ(clamped.max_visible_results, 12);
   EXPECT_EQ(clamped.clipboard_history_limit, 10);
   ASSERT_EQ(clamped.catalog_directories.size(), 1);
+  EXPECT_EQ(clamped.catalog_directories[0].path, "~/Notes");
   EXPECT_EQ(clamped.catalog_directories[0].max_depth, 6);
   EXPECT_EQ(clamped.catalog_directories[0].extensions, (QStringList{"txt"}));
   ASSERT_EQ(clamped.quicklinks.size(), 1);
   EXPECT_EQ(clamped.quicklinks[0].id, "q:good");
+  EXPECT_EQ(clamped.quicklinks[0].name, "Good");
+  EXPECT_EQ(clamped.quicklinks[0].keyword, "good");
+  EXPECT_EQ(clamped.quicklinks[0].url_template,
+            "https://example.com/?q={query}");
 
-  // Corrupt JSON falls back gracefully to defaults.
+  // Corrupt JSON falls back gracefully to defaults and preserves .corrupt.
   {
     QFile f(path);
     ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -136,6 +143,14 @@ TEST(ConfigStoreTest,
   EXPECT_EQ(fallback.theme_mode, ThemeMode::kSystem);
   EXPECT_TRUE(fallback.start_on_login);
   EXPECT_FALSE(fallback.quicklinks.isEmpty());
+
+  const QString corrupt_path = path + QStringLiteral(".corrupt");
+  ASSERT_TRUE(QFile::exists(corrupt_path));
+  {
+    QFile cf(corrupt_path);
+    ASSERT_TRUE(cf.open(QIODevice::ReadOnly));
+    EXPECT_EQ(cf.readAll(), "{ not valid json");
+  }
 }
 
 }  // namespace

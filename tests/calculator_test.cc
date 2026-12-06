@@ -19,6 +19,12 @@ TEST(CalculatorTest, FunctionsAndConstants) {
   auto res = EvaluateCalculator(u"sqrt(144) + max(3, 8)");
   ASSERT_TRUE(res.has_value());
   EXPECT_EQ(res->value, "20");
+
+  auto log_res = EvaluateCalculator(u"log10(100)");
+  ASSERT_TRUE(log_res.has_value());
+  EXPECT_EQ(log_res->value, "2");
+
+  EXPECT_FALSE(EvaluateCalculator(u"log10(0)").has_value());
 }
 
 TEST(CalculatorTest, UnitConversions) {

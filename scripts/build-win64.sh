@@ -51,6 +51,9 @@ docker run --rm \
     copy_plugin_dir() {
       local sub="$1"
       shift
+      local prev_nullglob
+      prev_nullglob=$(shopt -p nullglob || true)
+      shopt -s nullglob
       if [[ -d "${PLUGIN_ROOT}/${sub}" ]]; then
         mkdir -p "${DIST_DIR}/plugins/${sub}"
         for pat in "$@"; do
@@ -59,6 +62,7 @@ docker run --rm \
           done
         done
       fi
+      eval "${prev_nullglob}"
     }
 
     copy_plugin_dir platforms qwindows.dll
@@ -66,6 +70,13 @@ docker run --rm \
     copy_plugin_dir sqldrivers qsqlite.dll
     copy_plugin_dir imageformats qsvg.dll qico.dll qjpeg.dll qgif.dll
     copy_plugin_dir iconengines qsvgicon.dll
+
+    for req in "plugins/platforms/qwindows.dll" "plugins/sqldrivers/qsqlite.dll"; do
+      if [[ ! -f "${DIST_DIR}/${req}" ]]; then
+        echo "[win64] ERROR: required Qt plugin missing: ${req}" >&2
+        exit 1
+      fi
+    done
 
     cat > "${DIST_DIR}/qt.conf" <<EOF
 [Paths]
@@ -109,10 +120,37 @@ PY
     (cd "${BUILD_DIR}/dist" && zip -qr "${BUILD_DIR}/'"${DIST_NAME}"'.zip" "'"${DIST_NAME}"'")
     echo "[win64] Packaged ${BUILD_DIR}/'"${DIST_NAME}"'.zip"
 
+    python3 - "${DIST_DIR}" "${BUILD_DIR}/uninstall_files.nsh" <<\PY
+import os, sys
+
+dist_dir, out_path = sys.argv[1], sys.argv[2]
+bs = chr(92)
+q = chr(34)
+inst = chr(36) + "INSTDIR"
+file_lines = []
+dir_lines = []
+for root, dirs, files in os.walk(dist_dir, topdown=False):
+    rel_root = os.path.relpath(root, dist_dir)
+    for fname in sorted(files):
+        rel = fname if rel_root == "." else os.path.join(rel_root, fname)
+        win_rel = rel.replace("/", bs)
+        file_lines.append(f"Delete {q}{inst}{bs}{win_rel}{q}")
+    if rel_root != ".":
+        win_dir = rel_root.replace("/", bs)
+        dir_lines.append(f"RMDir {q}{inst}{bs}{win_dir}{q}")
+
+with open(out_path, "w", encoding="utf-8") as f:
+    for line in file_lines:
+        f.write(line + "\n")
+    for line in dir_lines:
+        f.write(line + "\n")
+PY
+
     makensis \
       -DAPP_VERSION=3.0.0 \
       -DICO_PATH="${BUILD_DIR}/net.launchy.Launchy.ico" \
       -DDIST_DIR="${DIST_DIR}" \
+      -DUNINSTALL_LIST="${BUILD_DIR}/uninstall_files.nsh" \
       -DOUT_FILE="${BUILD_DIR}/launchy-3.0.0-win64-setup.exe" \
       /src/assets/installer.nsi
     echo "[win64] Packaged ${BUILD_DIR}/launchy-3.0.0-win64-setup.exe"

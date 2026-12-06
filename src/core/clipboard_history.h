@@ -19,6 +19,7 @@ struct ClipboardEntry {
 class ClipboardHistory {
  public:
   explicit ClipboardHistory(int max_entries = 50);
+  ~ClipboardHistory();
 
   bool Record(QStringView text, int64_t now_epoch);
   bool RemoveById(const QString& item_id);

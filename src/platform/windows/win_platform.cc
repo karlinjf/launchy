@@ -8,7 +8,10 @@
 #endif
 // clang-format off
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 // clang-format on
 
 #include <QClipboard>
@@ -25,6 +28,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 #include "core/bookmark_parser.h"
@@ -158,6 +162,113 @@ constexpr char kRunRegGroup[] =
     "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr char kRunKeyName[] = "Launchy";
 
+struct ComInitGuard {
+  HRESULT hr = E_FAIL;
+  ComInitGuard()
+      : hr(::CoInitializeEx(
+            nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)) {}
+  ~ComInitGuard() {
+    if (SUCCEEDED(hr)) {
+      ::CoUninitialize();
+    }
+  }
+  bool Ok() const { return SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE; }
+};
+
+QString System32BinaryPath(const wchar_t* filename) {
+  UINT cap = MAX_PATH;
+  std::wstring buf(cap, L'\0');
+  UINT len = ::GetSystemDirectoryW(buf.data(), cap);
+  if (len > cap) {
+    buf.resize(len);
+    len = ::GetSystemDirectoryW(buf.data(), len);
+  }
+  if (len == 0 || len >= buf.size()) {
+    return {};
+  }
+  buf.resize(len);
+  const QString dir = QString::fromStdWString(buf);
+  return QDir::toNativeSeparators(dir + u'/' + QString::fromWCharArray(filename));
+}
+
+bool ResolveShellLink(const QString& lnk_path, QString* target_out,
+                      QString* args_out, QString* workdir_out) {
+  ComInitGuard com;
+  if (!com.Ok()) return false;
+
+  IShellLinkW* psl = nullptr;
+  HRESULT hr = ::CoCreateInstance(CLSID_ShellLink, nullptr,
+                                  CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&psl));
+  if (FAILED(hr) || !psl) return false;
+
+  IPersistFile* ppf = nullptr;
+  hr = psl->QueryInterface(IID_PPV_ARGS(&ppf));
+  if (SUCCEEDED(hr) && ppf) {
+    const std::wstring wlnk = lnk_path.toStdWString();
+    hr = ppf->Load(wlnk.c_str(), STGM_READ);
+    if (SUCCEEDED(hr)) {
+      wchar_t target_buf[MAX_PATH] = {};
+      wchar_t args_buf[1024] = {};
+      wchar_t dir_buf[MAX_PATH] = {};
+      if (SUCCEEDED(psl->GetPath(target_buf, MAX_PATH, nullptr, 0))) {
+        *target_out = QString::fromWCharArray(target_buf);
+      }
+      if (SUCCEEDED(psl->GetArguments(args_buf, 1024))) {
+        *args_out = QString::fromWCharArray(args_buf);
+      }
+      if (SUCCEEDED(psl->GetWorkingDirectory(dir_buf, MAX_PATH))) {
+        *workdir_out = QString::fromWCharArray(dir_buf);
+      }
+    }
+    ppf->Release();
+  }
+  psl->Release();
+  return SUCCEEDED(hr) && !target_out->isEmpty();
+}
+
+QString QuoteWinCmdArg(const QString& arg) {
+  QString clean = arg;
+  clean.remove(QChar(u'\0'));
+  const bool needs_quotes = clean.isEmpty() || clean.contains(u' ') ||
+                            clean.contains(u'\t') || clean.contains(u'"');
+  if (!needs_quotes) {
+    return clean;
+  }
+  QString out;
+  out.reserve(clean.size() + 4);
+  out.append(u'"');
+  int backslashes = 0;
+  for (QChar ch : clean) {
+    if (ch == u'\\') {
+      ++backslashes;
+    } else if (ch == u'"') {
+      out.append(QString(backslashes * 2 + 1, u'\\'));
+      out.append(u'"');
+      backslashes = 0;
+    } else {
+      if (backslashes > 0) {
+        out.append(QString(backslashes, u'\\'));
+        backslashes = 0;
+      }
+      out.append(ch);
+    }
+  }
+  if (backslashes > 0) {
+    out.append(QString(backslashes * 2, u'\\'));
+  }
+  out.append(u'"');
+  return out;
+}
+
+QString JoinWinCmdArgs(const QStringList& args) {
+  QStringList quoted;
+  quoted.reserve(args.size());
+  for (const QString& a : args) {
+    quoted.append(QuoteWinCmdArg(a));
+  }
+  return quoted.join(u' ');
+}
+
 }  // namespace
 
 QList<CatalogItem> WinPlatform::ScanApplications() const {
@@ -270,15 +381,8 @@ QList<CatalogItem> WinPlatform::ScanRecentFiles(int max_items) const {
 }
 
 QList<CatalogItem> WinPlatform::ScanBookmarks() const {
-  const QString local_app = qEnvironmentVariable("LOCALAPPDATA");
-  if (local_app.isEmpty()) return {};
-
-  const QStringList browser_roots = {
-      local_app + QStringLiteral("/Google/Chrome/User Data"),
-      local_app + QStringLiteral("/Microsoft/Edge/User Data"),
-      local_app + QStringLiteral("/BraveSoftware/Brave-Browser/User Data"),
-      local_app + QStringLiteral("/Chromium/User Data"),
-  };
+  const QStringList browser_roots = GetBookmarkWatchPaths();
+  if (browser_roots.isEmpty()) return {};
 
   QList<CatalogItem> out;
   QSet<QString> seen_urls;
@@ -309,6 +413,18 @@ QStringList WinPlatform::GetApplicationWatchDirectories() const {
 }
 
 QString WinPlatform::RecentFilesWatchPath() const { return WindowsRecentDir(); }
+
+QStringList WinPlatform::GetBookmarkWatchPaths() const {
+  const QString local_app = qEnvironmentVariable("LOCALAPPDATA");
+  if (local_app.isEmpty()) return {};
+
+  return {
+      local_app + QStringLiteral("/Google/Chrome/User Data"),
+      local_app + QStringLiteral("/Microsoft/Edge/User Data"),
+      local_app + QStringLiteral("/BraveSoftware/Brave-Browser/User Data"),
+      local_app + QStringLiteral("/Chromium/User Data"),
+  };
+}
 
 bool WinPlatform::LaunchItem(const CatalogItem& item,
                              QStringView action_id) const {
@@ -379,6 +495,34 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
   }
 
   QStringList args = item.exec_argv.mid(1);
+  if (program.endsWith(QLatin1StringView(".lnk"), Qt::CaseInsensitive)) {
+    QString target;
+    QString lnk_args;
+    QString lnk_dir;
+    if (ResolveShellLink(program, &target, &lnk_args, &lnk_dir)) {
+      const QFileInfo target_info(target);
+      const QString ext = target_info.suffix().toLower();
+      const bool is_exec =
+          target_info.isFile() &&
+          (ext == QLatin1StringView("exe") || ext == QLatin1StringView("com") ||
+           ext == QLatin1StringView("bat") || ext == QLatin1StringView("cmd"));
+      if (is_exec && lnk_args.isEmpty()) {
+        const QString eff_dir = !item.working_dir.isEmpty()
+                                    ? workdir
+                                    : (!lnk_dir.isEmpty() ? lnk_dir : workdir);
+        qint64 pid = 0;
+        return QProcess::startDetached(QDir::toNativeSeparators(target), args,
+                                       QDir::toNativeSeparators(eff_dir), &pid);
+      }
+    }
+    const std::wstring wprog = program.toStdWString();
+    const std::wstring wargs = JoinWinCmdArgs(args).toStdWString();
+    const std::wstring wdir = workdir.toStdWString();
+    HINSTANCE res = ::ShellExecuteW(nullptr, L"open", wprog.c_str(),
+                                    wargs.c_str(), wdir.c_str(), SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(res) > 32;
+  }
+
   qint64 pid = 0;
   return QProcess::startDetached(program, args, workdir, &pid);
 }
@@ -391,38 +535,91 @@ bool WinPlatform::OpenUrl(QStringView url) const {
 }
 
 bool WinPlatform::RevealInFileManager(QStringView path) const {
-  const QString native = QDir::toNativeSeparators(path.toString());
-  return QProcess::startDetached(QStringLiteral("explorer.exe"),
-                                 {QStringLiteral("/select,") + native});
+  const QString raw = path.toString().trimmed();
+  if (raw.isEmpty() || raw.contains(QChar(u'\0'))) {
+    return false;
+  }
+  ComInitGuard com;
+  if (!com.Ok()) return false;
+
+  const QString native = QDir::toNativeSeparators(raw);
+  const std::wstring wpath = native.toStdWString();
+  PIDLIST_ABSOLUTE pidl = ::ILCreateFromPathW(wpath.c_str());
+  if (!pidl) {
+    return false;
+  }
+  const HRESULT hr = ::SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+  ::ILFree(pidl);
+  return SUCCEEDED(hr);
 }
 
 bool WinPlatform::OpenInTerminal(QStringView dir_path) const {
   const QString native = QDir::toNativeSeparators(dir_path.toString());
-  if (!QStandardPaths::findExecutable(QStringLiteral("wt.exe")).isEmpty()) {
-    return QProcess::startDetached(QStringLiteral("wt.exe"),
-                                   {QStringLiteral("-d"), native});
+  const QString wt_path =
+      QStandardPaths::findExecutable(QStringLiteral("wt.exe"));
+  if (!wt_path.isEmpty()) {
+    qint64 pid = 0;
+    return QProcess::startDetached(
+        wt_path, {QStringLiteral("-d"), QStringLiteral(".")}, native, &pid);
   }
-  for (const char* shell : {"pwsh.exe", "powershell.exe", "cmd.exe"}) {
+  for (const char* shell : {"pwsh.exe", "powershell.exe"}) {
     const QString exe =
         QStandardPaths::findExecutable(QString::fromLatin1(shell));
     if (exe.isEmpty()) continue;
     qint64 pid = 0;
     return QProcess::startDetached(exe, {}, native, &pid);
   }
+  const QString cmd_exe = System32BinaryPath(L"cmd.exe");
+  if (!cmd_exe.isEmpty() && QFileInfo::exists(cmd_exe)) {
+    qint64 pid = 0;
+    return QProcess::startDetached(cmd_exe, {}, native, &pid);
+  }
   return false;
 }
 
 bool WinPlatform::MoveToTrash(QStringView path) const {
-  const QString native = QDir::toNativeSeparators(path.toString());
-  std::wstring wide = native.toStdWString();
-  wide.push_back(L'\0');
-  wide.push_back(L'\0');
+  const QString raw = path.toString();
+  if (raw.isEmpty() || raw.contains(QChar(u'\0')) || raw.contains(u'*') ||
+      raw.contains(u'?') || !QFileInfo(raw).isAbsolute()) {
+    return false;
+  }
 
-  SHFILEOPSTRUCTW op{};
-  op.wFunc = FO_DELETE;
-  op.pFrom = wide.c_str();
-  op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT;
-  return ::SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+  ComInitGuard com;
+  if (!com.Ok()) return false;
+
+  IFileOperation* pfo = nullptr;
+  HRESULT hr = ::CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL,
+                                  IID_PPV_ARGS(&pfo));
+  if (FAILED(hr) || !pfo) {
+    return false;
+  }
+
+#ifndef FOFX_RECYCLEONDELETE
+#define FOFX_RECYCLEONDELETE 0x00080000
+#endif
+  const DWORD flags = FOFX_RECYCLEONDELETE | FOF_ALLOWUNDO | FOF_SILENT |
+                      FOF_NOCONFIRMATION | FOF_NOERRORUI;
+  hr = pfo->SetOperationFlags(flags);
+  if (SUCCEEDED(hr)) {
+    IShellItem* psi = nullptr;
+    const QString native = QDir::toNativeSeparators(QDir::cleanPath(raw));
+    const std::wstring wpath = native.toStdWString();
+    hr = ::SHCreateItemFromParsingName(wpath.c_str(), nullptr,
+                                       IID_PPV_ARGS(&psi));
+    if (SUCCEEDED(hr) && psi) {
+      hr = pfo->DeleteItem(psi, nullptr);
+      psi->Release();
+    }
+  }
+  if (SUCCEEDED(hr)) {
+    hr = pfo->PerformOperations();
+  }
+  BOOL aborted = FALSE;
+  if (SUCCEEDED(hr)) {
+    pfo->GetAnyOperationsAborted(&aborted);
+  }
+  pfo->Release();
+  return SUCCEEDED(hr) && !aborted;
 }
 
 bool WinPlatform::ExecuteSystemCommand(QStringView command_id) const {
@@ -430,10 +627,24 @@ bool WinPlatform::ExecuteSystemCommand(QStringView command_id) const {
     return ::LockWorkStation() != FALSE;
   }
   if (command_id == QLatin1StringView("sys:suspend")) {
-    return QProcess::startDetached(
-        QStringLiteral("rundll32.exe"),
-        {QStringLiteral("powrprof.dll,SetSuspendState"),
-         QStringLiteral("0,1,0")});
+    HMODULE mod = ::LoadLibraryExW(L"powrprof.dll", nullptr,
+                                   LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mod) {
+      return false;
+    }
+    using SetSuspendStateFn = BOOLEAN(WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
+    const FARPROC raw_proc = ::GetProcAddress(mod, "SetSuspendState");
+    SetSuspendStateFn fn = nullptr;
+    if (raw_proc) {
+      static_assert(sizeof(fn) == sizeof(raw_proc));
+      std::memcpy(&fn, &raw_proc, sizeof(fn));
+    }
+    bool ok = false;
+    if (fn) {
+      ok = (fn(FALSE, FALSE, FALSE) != FALSE);
+    }
+    ::FreeLibrary(mod);
+    return ok;
   }
   if (command_id == QLatin1StringView("sys:empty_trash")) {
     return ::SHEmptyRecycleBinW(nullptr, nullptr,
@@ -444,14 +655,22 @@ bool WinPlatform::ExecuteSystemCommand(QStringView command_id) const {
     return ::ExitWindowsEx(EWX_LOGOFF, 0) != FALSE;
   }
   if (command_id == QLatin1StringView("sys:reboot")) {
+    const QString shutdown_exe = System32BinaryPath(L"shutdown.exe");
+    if (shutdown_exe.isEmpty() || !QFileInfo::exists(shutdown_exe)) {
+      return false;
+    }
     return QProcess::startDetached(
-        QStringLiteral("shutdown.exe"),
-        {QStringLiteral("/r"), QStringLiteral("/t"), QStringLiteral("0")});
+        shutdown_exe, {QStringLiteral("/r"), QStringLiteral("/t"),
+                       QStringLiteral("0")});
   }
   if (command_id == QLatin1StringView("sys:shutdown")) {
+    const QString shutdown_exe = System32BinaryPath(L"shutdown.exe");
+    if (shutdown_exe.isEmpty() || !QFileInfo::exists(shutdown_exe)) {
+      return false;
+    }
     return QProcess::startDetached(
-        QStringLiteral("shutdown.exe"),
-        {QStringLiteral("/s"), QStringLiteral("/t"), QStringLiteral("0")});
+        shutdown_exe, {QStringLiteral("/s"), QStringLiteral("/t"),
+                       QStringLiteral("0")});
   }
   if (command_id == QLatin1StringView("sys:toggle_gnome_dark")) {
     QSettings reg(

@@ -50,6 +50,7 @@ if(WIN32)
       shell32
       user32
       ole32
+      uuid
   )
 else()
   add_library(launchy_platform STATIC

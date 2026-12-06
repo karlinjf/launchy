@@ -3,8 +3,11 @@
 
 #include <QLocalServer>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <string_view>
+
+class QLocalSocket;
 
 namespace launchy {
 
@@ -32,6 +35,7 @@ class IpcServer : public QObject {
 
  private:
   QLocalServer server_;
+  QSet<QLocalSocket*> active_clients_;
 };
 
 }  // namespace launchy

@@ -40,6 +40,17 @@ TEST(EmojiCatalogTest, FindsEmojisAndSymbols) {
 
   auto popular = SearchEmojiCatalog(u":", 5);
   EXPECT_EQ(popular.size(), 5);
+
+  // Late matches with negative fuzzy scores must not be dropped.
+  auto late_q = SearchEmojiCatalog(u":q", 20);
+  bool has_negative = false;
+  for (const auto& r : late_q) {
+    if (r.score < 0) {
+      has_negative = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(has_negative);
 }
 
 }  // namespace
