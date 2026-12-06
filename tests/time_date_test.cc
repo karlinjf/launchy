@@ -128,5 +128,135 @@ TEST(TimeDateTest, EvaluatesRelativeDatesAndMonthDayTargets) {
             QString::number(local_today.daysTo(QDate(2027, 1, 1))));
 }
 
+TEST(TimeDateTest, ResolvesCitiesWithStatesCountriesAndNaturalPhrasing) {
+  // kRefEpoch = 2026-12-04 19:00:00 UTC -> CST (UTC-6) is 1:00 PM Dec 4.
+  for (const QString& q : {QStringLiteral("time in little rock ar"),
+                           QStringLiteral("time in little rock, ar"),
+                           QStringLiteral("time in little rock arkansas"),
+                           QStringLiteral("time in little rock")}) {
+    auto res = EvaluateTimeDate(q, kRefEpoch);
+    ASSERT_TRUE(res.has_value()) << q.toStdString();
+    EXPECT_TRUE(res->title.contains("1:00 PM")) << q.toStdString();
+    EXPECT_TRUE(res->title.contains("Dec 4")) << q.toStdString();
+    EXPECT_TRUE(res->subtitle.contains("Little Rock")) << q.toStdString();
+  }
+
+  // Arbitrary towns/cities in US states fallback to their state timezone.
+  auto bentonville = EvaluateTimeDate(u"time in bentonville ar", kRefEpoch);
+  ASSERT_TRUE(bentonville.has_value());
+  EXPECT_TRUE(bentonville->title.contains("1:00 PM"));
+  EXPECT_TRUE(bentonville->subtitle.contains("Bentonville, AR"));
+
+  auto boulder = EvaluateTimeDate(u"time in boulder, co", kRefEpoch);
+  ASSERT_TRUE(boulder.has_value());
+  EXPECT_TRUE(boulder->title.contains("12:00 PM"));
+  EXPECT_TRUE(boulder->subtitle.contains("Boulder, CO"));
+
+  // Split-timezone states & same-named city disambiguation.
+  auto el_paso = EvaluateTimeDate(u"time in el paso tx", kRefEpoch);
+  ASSERT_TRUE(el_paso.has_value());
+  EXPECT_TRUE(el_paso->title.contains("12:00 PM"));
+
+  auto austin = EvaluateTimeDate(u"time in austin tx", kRefEpoch);
+  ASSERT_TRUE(austin.has_value());
+  EXPECT_TRUE(austin->title.contains("1:00 PM"));
+
+  auto portland_me = EvaluateTimeDate(u"time in portland me", kRefEpoch);
+  ASSERT_TRUE(portland_me.has_value());
+  EXPECT_TRUE(portland_me->title.contains("2:00 PM"));
+
+  auto portland_or = EvaluateTimeDate(u"time in portland or", kRefEpoch);
+  ASSERT_TRUE(portland_or.has_value());
+  EXPECT_TRUE(portland_or->title.contains("11:00 AM"));
+
+  auto pensacola = EvaluateTimeDate(u"time in pensacola fl", kRefEpoch);
+  ASSERT_TRUE(pensacola.has_value());
+  EXPECT_TRUE(pensacola->title.contains("1:00 PM"));
+
+  auto miami = EvaluateTimeDate(u"time in miami fl", kRefEpoch);
+  ASSERT_TRUE(miami.has_value());
+  EXPECT_TRUE(miami->title.contains("2:00 PM"));
+
+  // Natural phrasings.
+  auto what_time =
+      EvaluateTimeDate(u"what time is it in little rock ar?", kRefEpoch);
+  ASSERT_TRUE(what_time.has_value());
+  EXPECT_TRUE(what_time->title.contains("1:00 PM"));
+
+  auto whats_time = EvaluateTimeDate(u"what's the time in tokyo?", kRefEpoch);
+  ASSERT_TRUE(whats_time.has_value());
+  EXPECT_TRUE(whats_time->title.contains("4:00 AM"));
+
+  auto current_london =
+      EvaluateTimeDate(u"current time in london", kRefEpoch);
+  ASSERT_TRUE(current_london.has_value());
+  EXPECT_TRUE(current_london->title.contains("7:00 PM"));
+
+  // International <city> <country> & multi-zone country cities.
+  auto osaka = EvaluateTimeDate(u"time in osaka japan", kRefEpoch);
+  ASSERT_TRUE(osaka.has_value());
+  EXPECT_TRUE(osaka->title.contains("4:00 AM"));
+
+  auto lyon = EvaluateTimeDate(u"time in lyon, france", kRefEpoch);
+  ASSERT_TRUE(lyon.has_value());
+  EXPECT_TRUE(lyon->title.contains("8:00 PM"));
+
+  auto perth = EvaluateTimeDate(u"time in perth australia", kRefEpoch);
+  ASSERT_TRUE(perth.has_value());
+  EXPECT_TRUE(perth->title.contains("3:00 AM"));
+  EXPECT_TRUE(perth->title.contains("Dec 5"));
+
+  auto vancouver_bc = EvaluateTimeDate(u"time in vancouver bc", kRefEpoch);
+  ASSERT_TRUE(vancouver_bc.has_value());
+  EXPECT_TRUE(vancouver_bc->title.contains("12:00 PM"));
+
+  auto vancouver_wa = EvaluateTimeDate(u"time in vancouver wa", kRefEpoch);
+  ASSERT_TRUE(vancouver_wa.has_value());
+  EXPECT_TRUE(vancouver_wa->title.contains("11:00 AM"));
+
+  auto london_on = EvaluateTimeDate(u"time in london on", kRefEpoch);
+  ASSERT_TRUE(london_on.has_value());
+  EXPECT_TRUE(london_on->title.contains("2:00 PM"));
+
+  auto london_uk = EvaluateTimeDate(u"time in london uk", kRefEpoch);
+  ASSERT_TRUE(london_uk.has_value());
+  EXPECT_TRUE(london_uk->title.contains("7:00 PM"));
+
+  // Dynamic IANA city-segment lookup.
+  auto reykjavik = EvaluateTimeDate(u"time in reykjavik", kRefEpoch);
+  ASSERT_TRUE(reykjavik.has_value());
+  EXPECT_TRUE(reykjavik->title.contains("7:00 PM"));
+
+  auto prague = EvaluateTimeDate(u"time in prague", kRefEpoch);
+  ASSERT_TRUE(prague.has_value());
+  EXPECT_TRUE(prague->title.contains("8:00 PM"));
+
+  auto manila = EvaluateTimeDate(u"time in manila", kRefEpoch);
+  ASSERT_TRUE(manila.has_value());
+  EXPECT_TRUE(manila->title.contains("3:00 AM"));
+
+  // Time conversions with <city> <state> (including "in" state code).
+  auto conv_lr = EvaluateTimeDate(u"3pm little rock ar in est", kRefEpoch);
+  ASSERT_TRUE(conv_lr.has_value());
+  EXPECT_EQ(conv_lr->copy_text, "4:00 PM");
+
+  auto conv_to_lr = EvaluateTimeDate(u"9am est to little rock, ar", kRefEpoch);
+  ASSERT_TRUE(conv_to_lr.has_value());
+  EXPECT_EQ(conv_to_lr->copy_text, "8:00 AM");
+
+  auto conv_ind = EvaluateTimeDate(u"3pm indianapolis in to pst", kRefEpoch);
+  ASSERT_TRUE(conv_ind.has_value());
+  EXPECT_EQ(conv_ind->copy_text, "12:00 PM");
+
+  // Negative & collision guards.
+  EXPECT_FALSE(EvaluateTimeDate(u"time in", kRefEpoch).has_value());
+  EXPECT_FALSE(EvaluateTimeDate(u"time in in", kRefEpoch).has_value());
+  EXPECT_FALSE(EvaluateTimeDate(u"time in or", kRefEpoch).has_value());
+  EXPECT_FALSE(EvaluateTimeDate(u"time in me", kRefEpoch).has_value());
+  EXPECT_FALSE(
+      EvaluateTimeDate(u"time in unknowncity usa", kRefEpoch).has_value());
+  EXPECT_FALSE(EvaluateTimeDate(u"time tracker", kRefEpoch).has_value());
+}
+
 }  // namespace
 }  // namespace launchy

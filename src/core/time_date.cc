@@ -2,11 +2,13 @@
 
 #include <QDate>
 #include <QDateTime>
+#include <QHash>
 #include <QLocale>
 #include <QRegularExpression>
 #include <QTime>
 #include <QTimeZone>
 #include <array>
+#include <cstdlib>
 
 namespace launchy {
 namespace {
@@ -18,10 +20,25 @@ struct ZoneAlias {
   const char* label;
 };
 
+struct RegionEntry {
+  const char* key;
+  const char* iana_id;
+  const char* display_label;
+  const char* suffix_label;
+  bool allow_standalone;
+  bool allow_unknown_city_fallback;
+};
+
+struct CityEntry {
+  const char* key;
+  const char* iana_id;
+  const char* label;
+};
+
 constexpr int kNoFixed = 0;
 
-constexpr ZoneAlias kZoneAliases[] = {
-    // Standard / fixed abbreviations & generic US/EU zones
+constexpr ZoneAlias kFixedAndZoneAliases[] = {
+    // Standard / fixed abbreviations & generic US/EU/world zones
     {"utc", "UTC", kNoFixed, "UTC"},
     {"gmt", "UTC", kNoFixed, "GMT"},
     {"z", "UTC", kNoFixed, "UTC"},
@@ -41,76 +58,680 @@ constexpr ZoneAlias kZoneAliases[] = {
     {"pacific", "America/Los_Angeles", kNoFixed, "Pacific Time"},
     {"pst", nullptr, -8 * 3600, "PST (UTC-8)"},
     {"pdt", nullptr, -7 * 3600, "PDT (UTC-7)"},
+    {"akt", "America/Anchorage", kNoFixed, "Alaska Time"},
+    {"akst", nullptr, -9 * 3600, "AKST (UTC-9)"},
+    {"akdt", nullptr, -8 * 3600, "AKDT (UTC-8)"},
+    {"hst", nullptr, -10 * 3600, "HST (UTC-10)"},
+    {"ast", nullptr, -4 * 3600, "AST (UTC-4)"},
+    {"adt", nullptr, -3 * 3600, "ADT (UTC-3)"},
+    {"nst", nullptr, -3 * 3600 - 1800, "NST (UTC-3:30)"},
+    {"ndt", nullptr, -2 * 3600 - 1800, "NDT (UTC-2:30)"},
+    {"wet", nullptr, 0, "WET (UTC+0)"},
+    {"west", nullptr, 1 * 3600, "WEST (UTC+1)"},
     {"bst", nullptr, 1 * 3600, "BST (UTC+1)"},
     {"cet", nullptr, 1 * 3600, "CET (UTC+1)"},
     {"cest", nullptr, 2 * 3600, "CEST (UTC+2)"},
+    {"eet", nullptr, 2 * 3600, "EET (UTC+2)"},
+    {"eest", nullptr, 3 * 3600, "EEST (UTC+3)"},
+    {"msk", "Europe/Moscow", kNoFixed, "MSK (Moscow)"},
+    {"trt", "Europe/Istanbul", kNoFixed, "TRT (Turkey)"},
+    {"gst", "Asia/Dubai", kNoFixed, "GST (Gulf)"},
+    {"pkt", "Asia/Karachi", kNoFixed, "PKT (Pakistan)"},
     {"ist", "Asia/Kolkata", kNoFixed, "IST (India)"},
+    {"bdt", "Asia/Dhaka", kNoFixed, "BDT (Bangladesh)"},
+    {"ict", "Asia/Bangkok", kNoFixed, "ICT (Indochina)"},
+    {"wib", "Asia/Jakarta", kNoFixed, "WIB (Western Indonesia)"},
+    {"sgt", "Asia/Singapore", kNoFixed, "SGT (Singapore)"},
+    {"hkt", "Asia/Hong_Kong", kNoFixed, "HKT (Hong Kong)"},
+    {"pht", "Asia/Manila", kNoFixed, "PHT (Philippines)"},
     {"jst", "Asia/Tokyo", kNoFixed, "JST (Japan)"},
     {"kst", "Asia/Seoul", kNoFixed, "KST (Korea)"},
+    {"awst", nullptr, 8 * 3600, "AWST (UTC+8)"},
+    {"acst", nullptr, 9 * 3600 + 1800, "ACST (UTC+9:30)"},
+    {"acdt", nullptr, 10 * 3600 + 1800, "ACDT (UTC+10:30)"},
     {"aest", nullptr, 10 * 3600, "AEST (UTC+10)"},
     {"aedt", nullptr, 11 * 3600, "AEDT (UTC+11)"},
+    {"nzst", nullptr, 12 * 3600, "NZST (UTC+12)"},
+    {"nzdt", nullptr, 13 * 3600, "NZDT (UTC+13)"},
+    {"brt", "America/Sao_Paulo", kNoFixed, "BRT (Brasília)"},
+    {"art", "America/Argentina/Buenos_Aires", kNoFixed, "ART (Argentina)"},
+    {"sast", "Africa/Johannesburg", kNoFixed, "SAST (South Africa)"},
+    {"eat", "Africa/Nairobi", kNoFixed, "EAT (East Africa)"},
+    {"cat", nullptr, 2 * 3600, "CAT (UTC+2)"},
+    {"wat", nullptr, 1 * 3600, "WAT (UTC+1)"},
+};
 
-    // Major cities / countries
-    {"new york", "America/New_York", kNoFixed, "New York"},
-    {"nyc", "America/New_York", kNoFixed, "New York"},
-    {"ny", "America/New_York", kNoFixed, "New York"},
-    {"boston", "America/New_York", kNoFixed, "Boston"},
-    {"miami", "America/New_York", kNoFixed, "Miami"},
-    {"toronto", "America/Toronto", kNoFixed, "Toronto"},
-    {"montreal", "America/Toronto", kNoFixed, "Montreal"},
-    {"chicago", "America/Chicago", kNoFixed, "Chicago"},
-    {"austin", "America/Chicago", kNoFixed, "Austin"},
-    {"dallas", "America/Chicago", kNoFixed, "Dallas"},
-    {"denver", "America/Denver", kNoFixed, "Denver"},
-    {"phoenix", "America/Phoenix", kNoFixed, "Phoenix"},
-    {"san francisco", "America/Los_Angeles", kNoFixed, "San Francisco"},
-    {"sf", "America/Los_Angeles", kNoFixed, "San Francisco"},
-    {"los angeles", "America/Los_Angeles", kNoFixed, "Los Angeles"},
-    {"la", "America/Los_Angeles", kNoFixed, "Los Angeles"},
-    {"seattle", "America/Los_Angeles", kNoFixed, "Seattle"},
-    {"vancouver", "America/Vancouver", kNoFixed, "Vancouver"},
-    {"honolulu", "Pacific/Honolulu", kNoFixed, "Honolulu"},
-    {"hawaii", "Pacific/Honolulu", kNoFixed, "Hawaii"},
-    {"anchorage", "America/Anchorage", kNoFixed, "Anchorage"},
-    {"mexico city", "America/Mexico_City", kNoFixed, "Mexico City"},
-    {"sao paulo", "America/Sao_Paulo", kNoFixed, "São Paulo"},
-    {"buenos aires", "America/Argentina/Buenos_Aires", kNoFixed,
-     "Buenos Aires"},
+// Specific <city> <region> overrides (split-timezone states & disambiguation).
+constexpr CityEntry kCityRegionOverrides[] = {
+    {"el paso tx", "America/Denver", "El Paso, TX"},
+    {"el paso texas", "America/Denver", "El Paso, TX"},
+    {"pensacola fl", "America/Chicago", "Pensacola, FL"},
+    {"pensacola florida", "America/Chicago", "Pensacola, FL"},
+    {"panama city fl", "America/Chicago", "Panama City, FL"},
+    {"panama city florida", "America/Chicago", "Panama City, FL"},
+    {"knoxville tn", "America/New_York", "Knoxville, TN"},
+    {"knoxville tennessee", "America/New_York", "Knoxville, TN"},
+    {"chattanooga tn", "America/New_York", "Chattanooga, TN"},
+    {"chattanooga tennessee", "America/New_York", "Chattanooga, TN"},
+    {"nashville tn", "America/Chicago", "Nashville, TN"},
+    {"nashville tennessee", "America/Chicago", "Nashville, TN"},
+    {"memphis tn", "America/Chicago", "Memphis, TN"},
+    {"memphis tennessee", "America/Chicago", "Memphis, TN"},
+    {"bowling green ky", "America/Chicago", "Bowling Green, KY"},
+    {"bowling green kentucky", "America/Chicago", "Bowling Green, KY"},
+    {"owensboro ky", "America/Chicago", "Owensboro, KY"},
+    {"owensboro kentucky", "America/Chicago", "Owensboro, KY"},
+    {"paducah ky", "America/Chicago", "Paducah, KY"},
+    {"paducah kentucky", "America/Chicago", "Paducah, KY"},
+    {"evansville in", "America/Chicago", "Evansville, IN"},
+    {"evansville indiana", "America/Chicago", "Evansville, IN"},
+    {"gary in", "America/Chicago", "Gary, IN"},
+    {"gary indiana", "America/Chicago", "Gary, IN"},
+    {"rapid city sd", "America/Denver", "Rapid City, SD"},
+    {"rapid city south dakota", "America/Denver", "Rapid City, SD"},
+    {"coeur d alene id", "America/Los_Angeles", "Coeur d'Alene, ID"},
+    {"coeur d alene idaho", "America/Los_Angeles", "Coeur d'Alene, ID"},
+    {"ontario or", "America/Denver", "Ontario, OR"},
+    {"ontario oregon", "America/Denver", "Ontario, OR"},
+    {"portland me", "America/New_York", "Portland, ME"},
+    {"portland maine", "America/New_York", "Portland, ME"},
+    {"portland or", "America/Los_Angeles", "Portland, OR"},
+    {"portland oregon", "America/Los_Angeles", "Portland, OR"},
+    {"vancouver wa", "America/Los_Angeles", "Vancouver, WA"},
+    {"vancouver washington", "America/Los_Angeles", "Vancouver, WA"},
+    {"vancouver bc", "America/Vancouver", "Vancouver, BC"},
+    {"vancouver british columbia", "America/Vancouver", "Vancouver, BC"},
+    {"vancouver ca", "America/Vancouver", "Vancouver, Canada"},
+    {"vancouver canada", "America/Vancouver", "Vancouver, Canada"},
+    {"london on", "America/Toronto", "London, ON"},
+    {"london ontario", "America/Toronto", "London, ON"},
+    {"london uk", "Europe/London", "London, UK"},
+    {"london england", "Europe/London", "London, UK"},
+    {"toronto ca", "America/Toronto", "Toronto, Canada"},
+    {"montreal ca", "America/Toronto", "Montreal, Canada"},
+    {"calgary ca", "America/Edmonton", "Calgary, Canada"},
+    {"edmonton ca", "America/Edmonton", "Edmonton, Canada"},
+    {"ottawa ca", "America/Toronto", "Ottawa, Canada"},
+    {"winnipeg ca", "America/Winnipeg", "Winnipeg, Canada"},
+    {"halifax ca", "America/Halifax", "Halifax, Canada"},
+    {"cambridge ma", "America/New_York", "Cambridge, MA"},
+    {"cambridge massachusetts", "America/New_York", "Cambridge, MA"},
+    {"cambridge uk", "Europe/London", "Cambridge, UK"},
+    {"cambridge england", "Europe/London", "Cambridge, UK"},
+    {"san jose ca", "America/Los_Angeles", "San Jose, CA"},
+    {"san jose california", "America/Los_Angeles", "San Jose, CA"},
+    {"san jose cr", "America/Costa_Rica", "San Jose, Costa Rica"},
+    {"san jose costa rica", "America/Costa_Rica", "San Jose, Costa Rica"},
+    {"las vegas nv", "America/Los_Angeles", "Las Vegas, NV"},
+    {"las vegas nevada", "America/Los_Angeles", "Las Vegas, NV"},
+    {"las vegas nm", "America/Denver", "Las Vegas, NM"},
+    {"las vegas new mexico", "America/Denver", "Las Vegas, NM"},
+    {"fayetteville ar", "America/Chicago", "Fayetteville, AR"},
+    {"fayetteville arkansas", "America/Chicago", "Fayetteville, AR"},
+    {"fayetteville nc", "America/New_York", "Fayetteville, NC"},
+    {"fayetteville north carolina", "America/New_York", "Fayetteville, NC"},
+    {"columbus oh", "America/New_York", "Columbus, OH"},
+    {"columbus ohio", "America/New_York", "Columbus, OH"},
+    {"columbus ga", "America/New_York", "Columbus, GA"},
+    {"columbus georgia", "America/New_York", "Columbus, GA"},
+    {"springfield il", "America/Chicago", "Springfield, IL"},
+    {"springfield illinois", "America/Chicago", "Springfield, IL"},
+    {"springfield mo", "America/Chicago", "Springfield, MO"},
+    {"springfield missouri", "America/Chicago", "Springfield, MO"},
+    {"springfield ma", "America/New_York", "Springfield, MA"},
+    {"springfield massachusetts", "America/New_York", "Springfield, MA"},
+    {"kansas city mo", "America/Chicago", "Kansas City, MO"},
+    {"kansas city missouri", "America/Chicago", "Kansas City, MO"},
+    {"kansas city ks", "America/Chicago", "Kansas City, KS"},
+    {"kansas city kansas", "America/Chicago", "Kansas City, KS"},
+    {"charleston sc", "America/New_York", "Charleston, SC"},
+    {"charleston south carolina", "America/New_York", "Charleston, SC"},
+    {"charleston wv", "America/New_York", "Charleston, WV"},
+    {"charleston west virginia", "America/New_York", "Charleston, WV"},
+    {"alexandria va", "America/New_York", "Alexandria, VA"},
+    {"alexandria virginia", "America/New_York", "Alexandria, VA"},
+    {"alexandria la", "America/Chicago", "Alexandria, LA"},
+    {"alexandria louisiana", "America/Chicago", "Alexandria, LA"},
+    {"alexandria egypt", "Africa/Cairo", "Alexandria, Egypt"},
+    {"birmingham al", "America/Chicago", "Birmingham, AL"},
+    {"birmingham alabama", "America/Chicago", "Birmingham, AL"},
+    {"birmingham uk", "Europe/London", "Birmingham, UK"},
+    {"birmingham england", "Europe/London", "Birmingham, UK"},
+    {"marquette mi", "America/Detroit", "Marquette, MI"},
+    {"menominee mi", "America/Chicago", "Menominee, MI"},
+    {"st george ut", "America/Denver", "St. George, UT"},
+    {"santa fe nm", "America/Denver", "Santa Fe, NM"},
+};
 
-    {"london", "Europe/London", kNoFixed, "London"},
-    {"uk", "Europe/London", kNoFixed, "London"},
-    {"dublin", "Europe/Dublin", kNoFixed, "Dublin"},
-    {"lisbon", "Europe/Lisbon", kNoFixed, "Lisbon"},
-    {"paris", "Europe/Paris", kNoFixed, "Paris"},
-    {"berlin", "Europe/Berlin", kNoFixed, "Berlin"},
-    {"munich", "Europe/Berlin", kNoFixed, "Munich"},
-    {"amsterdam", "Europe/Amsterdam", kNoFixed, "Amsterdam"},
-    {"madrid", "Europe/Madrid", kNoFixed, "Madrid"},
-    {"rome", "Europe/Rome", kNoFixed, "Rome"},
-    {"zurich", "Europe/Zurich", kNoFixed, "Zurich"},
-    {"stockholm", "Europe/Stockholm", kNoFixed, "Stockholm"},
-    {"warsaw", "Europe/Warsaw", kNoFixed, "Warsaw"},
-    {"athens", "Europe/Athens", kNoFixed, "Athens"},
-    {"istanbul", "Europe/Istanbul", kNoFixed, "Istanbul"},
+constexpr RegionEntry kRegions[] = {
+    // US States + DC + Puerto Rico (full name & 2-letter postal code)
+    {"alabama", "America/Chicago", "Alabama", "AL", true, true},
+    {"al", "America/Chicago", "Alabama", "AL", false, true},
+    {"alaska", "America/Anchorage", "Alaska", "AK", true, true},
+    {"ak", "America/Anchorage", "Alaska", "AK", true, true},
+    {"arizona", "America/Phoenix", "Arizona", "AZ", true, true},
+    {"az", "America/Phoenix", "Arizona", "AZ", true, true},
+    {"arkansas", "America/Chicago", "Arkansas", "AR", true, true},
+    {"ar", "America/Chicago", "Arkansas", "AR", true, true},
+    {"california", "America/Los_Angeles", "California", "CA", true, true},
+    {"ca", "America/Los_Angeles", "California", "CA", true, true},
+    {"colorado", "America/Denver", "Colorado", "CO", true, true},
+    {"co", "America/Denver", "Colorado", "CO", true, true},
+    {"connecticut", "America/New_York", "Connecticut", "CT", true, true},
+    {"ct", "America/New_York", "Connecticut", "CT", true, true},
+    {"delaware", "America/New_York", "Delaware", "DE", true, true},
+    {"de", "America/New_York", "Delaware", "DE", false, true},
+    {"district of columbia", "America/New_York", "Washington, DC", "DC", true,
+     true},
+    {"dc", "America/New_York", "Washington, DC", "DC", true, true},
+    {"florida", "America/New_York", "Florida", "FL", true, true},
+    {"fl", "America/New_York", "Florida", "FL", true, true},
+    {"georgia", "America/New_York", "Georgia", "GA", true, true},
+    {"ga", "America/New_York", "Georgia", "GA", true, true},
+    {"hawaii", "Pacific/Honolulu", "Hawaii", "HI", true, true},
+    {"hi", "Pacific/Honolulu", "Hawaii", "HI", false, true},
+    {"idaho", "America/Denver", "Idaho", "ID", true, true},
+    {"id", "America/Denver", "Idaho", "ID", false, true},
+    {"illinois", "America/Chicago", "Illinois", "IL", true, true},
+    {"il", "America/Chicago", "Illinois", "IL", true, true},
+    {"indiana", "America/Indiana/Indianapolis", "Indiana", "IN", true, true},
+    {"in", "America/Indiana/Indianapolis", "Indiana", "IN", false, true},
+    {"iowa", "America/Chicago", "Iowa", "IA", true, true},
+    {"ia", "America/Chicago", "Iowa", "IA", true, true},
+    {"kansas", "America/Chicago", "Kansas", "KS", true, true},
+    {"ks", "America/Chicago", "Kansas", "KS", true, true},
+    {"kentucky", "America/New_York", "Kentucky", "KY", true, true},
+    {"ky", "America/New_York", "Kentucky", "KY", true, true},
+    {"louisiana", "America/Chicago", "Louisiana", "LA", true, true},
+    {"la", "America/Chicago", "Louisiana", "LA", false, true},
+    {"maine", "America/New_York", "Maine", "ME", true, true},
+    {"me", "America/New_York", "Maine", "ME", false, true},
+    {"maryland", "America/New_York", "Maryland", "MD", true, true},
+    {"md", "America/New_York", "Maryland", "MD", true, true},
+    {"massachusetts", "America/New_York", "Massachusetts", "MA", true, true},
+    {"ma", "America/New_York", "Massachusetts", "MA", false, true},
+    {"michigan", "America/Detroit", "Michigan", "MI", true, true},
+    {"mi", "America/Detroit", "Michigan", "MI", true, true},
+    {"minnesota", "America/Chicago", "Minnesota", "MN", true, true},
+    {"mn", "America/Chicago", "Minnesota", "MN", true, true},
+    {"mississippi", "America/Chicago", "Mississippi", "MS", true, true},
+    {"ms", "America/Chicago", "Mississippi", "MS", true, true},
+    {"missouri", "America/Chicago", "Missouri", "MO", true, true},
+    {"mo", "America/Chicago", "Missouri", "MO", true, true},
+    {"montana", "America/Denver", "Montana", "MT", true, true},
+    {"nebraska", "America/Chicago", "Nebraska", "NE", true, true},
+    {"ne", "America/Chicago", "Nebraska", "NE", true, true},
+    {"nevada", "America/Los_Angeles", "Nevada", "NV", true, true},
+    {"nv", "America/Los_Angeles", "Nevada", "NV", true, true},
+    {"new hampshire", "America/New_York", "New Hampshire", "NH", true, true},
+    {"nh", "America/New_York", "New Hampshire", "NH", true, true},
+    {"new jersey", "America/New_York", "New Jersey", "NJ", true, true},
+    {"nj", "America/New_York", "New Jersey", "NJ", true, true},
+    {"new mexico", "America/Denver", "New Mexico", "NM", true, true},
+    {"nm", "America/Denver", "New Mexico", "NM", true, true},
+    {"new york", "America/New_York", "New York", "NY", true, true},
+    {"ny", "America/New_York", "New York", "NY", true, true},
+    {"north carolina", "America/New_York", "North Carolina", "NC", true, true},
+    {"nc", "America/New_York", "North Carolina", "NC", true, true},
+    {"north dakota", "America/Chicago", "North Dakota", "ND", true, true},
+    {"nd", "America/Chicago", "North Dakota", "ND", true, true},
+    {"ohio", "America/New_York", "Ohio", "OH", true, true},
+    {"oh", "America/New_York", "Ohio", "OH", false, true},
+    {"oklahoma", "America/Chicago", "Oklahoma", "OK", true, true},
+    {"ok", "America/Chicago", "Oklahoma", "OK", false, true},
+    {"oregon", "America/Los_Angeles", "Oregon", "OR", true, true},
+    {"or", "America/Los_Angeles", "Oregon", "OR", false, true},
+    {"pennsylvania", "America/New_York", "Pennsylvania", "PA", true, true},
+    {"pa", "America/New_York", "Pennsylvania", "PA", true, true},
+    {"puerto rico", "America/Puerto_Rico", "Puerto Rico", "PR", true, true},
+    {"pr", "America/Puerto_Rico", "Puerto Rico", "PR", true, true},
+    {"rhode island", "America/New_York", "Rhode Island", "RI", true, true},
+    {"ri", "America/New_York", "Rhode Island", "RI", true, true},
+    {"south carolina", "America/New_York", "South Carolina", "SC", true, true},
+    {"sc", "America/New_York", "South Carolina", "SC", true, true},
+    {"south dakota", "America/Chicago", "South Dakota", "SD", true, true},
+    {"sd", "America/Chicago", "South Dakota", "SD", true, true},
+    {"tennessee", "America/Chicago", "Tennessee", "TN", true, true},
+    {"tn", "America/Chicago", "Tennessee", "TN", true, true},
+    {"texas", "America/Chicago", "Texas", "TX", true, true},
+    {"tx", "America/Chicago", "Texas", "TX", true, true},
+    {"utah", "America/Denver", "Utah", "UT", true, true},
+    {"ut", "America/Denver", "Utah", "UT", true, true},
+    {"vermont", "America/New_York", "Vermont", "VT", true, true},
+    {"vt", "America/New_York", "Vermont", "VT", true, true},
+    {"virginia", "America/New_York", "Virginia", "VA", true, true},
+    {"va", "America/New_York", "Virginia", "VA", true, true},
+    {"washington", "America/Los_Angeles", "Washington", "WA", true, true},
+    {"wa", "America/Los_Angeles", "Washington", "WA", true, true},
+    {"west virginia", "America/New_York", "West Virginia", "WV", true, true},
+    {"wv", "America/New_York", "West Virginia", "WV", true, true},
+    {"wisconsin", "America/Chicago", "Wisconsin", "WI", true, true},
+    {"wi", "America/Chicago", "Wisconsin", "WI", true, true},
+    {"wyoming", "America/Denver", "Wyoming", "WY", true, true},
+    {"wy", "America/Denver", "Wyoming", "WY", true, true},
 
-    {"dubai", "Asia/Dubai", kNoFixed, "Dubai"},
-    {"mumbai", "Asia/Kolkata", kNoFixed, "Mumbai"},
-    {"delhi", "Asia/Kolkata", kNoFixed, "Delhi"},
-    {"bangalore", "Asia/Kolkata", kNoFixed, "Bangalore"},
-    {"india", "Asia/Kolkata", kNoFixed, "India"},
-    {"bangkok", "Asia/Bangkok", kNoFixed, "Bangkok"},
-    {"singapore", "Asia/Singapore", kNoFixed, "Singapore"},
-    {"hong kong", "Asia/Hong_Kong", kNoFixed, "Hong Kong"},
-    {"shanghai", "Asia/Shanghai", kNoFixed, "Shanghai"},
-    {"beijing", "Asia/Shanghai", kNoFixed, "Beijing"},
-    {"china", "Asia/Shanghai", kNoFixed, "China"},
-    {"taipei", "Asia/Taipei", kNoFixed, "Taipei"},
-    {"seoul", "Asia/Seoul", kNoFixed, "Seoul"},
-    {"tokyo", "Asia/Tokyo", kNoFixed, "Tokyo"},
-    {"japan", "Asia/Tokyo", kNoFixed, "Japan"},
-    {"sydney", "Australia/Sydney", kNoFixed, "Sydney"},
-    {"melbourne", "Australia/Melbourne", kNoFixed, "Melbourne"},
-    {"auckland", "Pacific/Auckland", kNoFixed, "Auckland"},
+    // Canadian Provinces & Territories
+    {"alberta", "America/Edmonton", "Alberta", "AB", true, true},
+    {"ab", "America/Edmonton", "Alberta", "AB", false, true},
+    {"british columbia", "America/Vancouver", "British Columbia", "BC", true,
+     true},
+    {"bc", "America/Vancouver", "British Columbia", "BC", true, true},
+    {"manitoba", "America/Winnipeg", "Manitoba", "MB", true, true},
+    {"mb", "America/Winnipeg", "Manitoba", "MB", false, true},
+    {"new brunswick", "America/Halifax", "New Brunswick", "NB", true, true},
+    {"nb", "America/Halifax", "New Brunswick", "NB", false, true},
+    {"newfoundland", "America/St_Johns", "Newfoundland and Labrador", "NL",
+     true, true},
+    {"newfoundland and labrador", "America/St_Johns",
+     "Newfoundland and Labrador", "NL", true, true},
+    {"nl", "America/St_Johns", "Newfoundland and Labrador", "NL", false, true},
+    {"nova scotia", "America/Halifax", "Nova Scotia", "NS", true, true},
+    {"ns", "America/Halifax", "Nova Scotia", "NS", false, true},
+    {"northwest territories", "America/Yellowknife", "Northwest Territories",
+     "NT", true, true},
+    {"nt", "America/Yellowknife", "Northwest Territories", "NT", false, true},
+    {"nunavut", "America/Iqaluit", "Nunavut", "NU", true, true},
+    {"nu", "America/Iqaluit", "Nunavut", "NU", false, true},
+    {"ontario", "America/Toronto", "Ontario", "ON", true, true},
+    {"on", "America/Toronto", "Ontario", "ON", false, true},
+    {"prince edward island", "America/Halifax", "Prince Edward Island", "PE",
+     true, true},
+    {"pe", "America/Halifax", "Prince Edward Island", "PE", false, true},
+    {"quebec", "America/Toronto", "Quebec", "QC", true, true},
+    {"qc", "America/Toronto", "Quebec", "QC", true, true},
+    {"saskatchewan", "America/Regina", "Saskatchewan", "SK", true, true},
+    {"sk", "America/Regina", "Saskatchewan", "SK", true, true},
+    {"yukon", "America/Whitehorse", "Yukon", "YT", true, true},
+    {"yt", "America/Whitehorse", "Yukon", "YT", false, true},
+
+    // Australian States & Territories
+    {"new south wales", "Australia/Sydney", "New South Wales", "NSW", true,
+     true},
+    {"nsw", "Australia/Sydney", "New South Wales", "NSW", true, true},
+    {"victoria", "Australia/Melbourne", "Victoria", "VIC", true, true},
+    {"vic", "Australia/Melbourne", "Victoria", "VIC", true, true},
+    {"queensland", "Australia/Brisbane", "Queensland", "QLD", true, true},
+    {"qld", "Australia/Brisbane", "Queensland", "QLD", true, true},
+    {"western australia", "Australia/Perth", "Western Australia", "WA", true,
+     true},
+    {"south australia", "Australia/Adelaide", "South Australia", "SA", true,
+     true},
+    {"tasmania", "Australia/Hobart", "Tasmania", "TAS", true, true},
+    {"tas", "Australia/Hobart", "Tasmania", "TAS", true, true},
+    {"act", "Australia/Sydney", "Australian Capital Territory", "ACT", true,
+     true},
+
+    // Single-timezone countries & territories
+    {"uk", "Europe/London", "London", "UK", true, true},
+    {"gb", "Europe/London", "United Kingdom", "UK", true, true},
+    {"united kingdom", "Europe/London", "United Kingdom", "UK", true, true},
+    {"britain", "Europe/London", "United Kingdom", "UK", true, true},
+    {"england", "Europe/London", "England", "England", true, true},
+    {"scotland", "Europe/London", "Scotland", "Scotland", true, true},
+    {"wales", "Europe/London", "Wales", "Wales", true, true},
+    {"ireland", "Europe/Dublin", "Ireland", "Ireland", true, true},
+    {"ie", "Europe/Dublin", "Ireland", "Ireland", true, true},
+    {"portugal", "Europe/Lisbon", "Portugal", "Portugal", true, true},
+    {"pt", "Europe/Lisbon", "Portugal", "Portugal", true, true},
+    {"spain", "Europe/Madrid", "Spain", "Spain", true, true},
+    {"es", "Europe/Madrid", "Spain", "Spain", true, true},
+    {"france", "Europe/Paris", "France", "France", true, true},
+    {"fr", "Europe/Paris", "France", "France", true, true},
+    {"belgium", "Europe/Brussels", "Belgium", "Belgium", true, true},
+    {"be", "Europe/Brussels", "Belgium", "Belgium", false, true},
+    {"netherlands", "Europe/Amsterdam", "Netherlands", "Netherlands", true,
+     true},
+    {"holland", "Europe/Amsterdam", "Netherlands", "Netherlands", true, true},
+    {"germany", "Europe/Berlin", "Germany", "Germany", true, true},
+    {"switzerland", "Europe/Zurich", "Switzerland", "Switzerland", true, true},
+    {"ch", "Europe/Zurich", "Switzerland", "Switzerland", true, true},
+    {"austria", "Europe/Vienna", "Austria", "Austria", true, true},
+    {"at", "Europe/Vienna", "Austria", "Austria", false, true},
+    {"italy", "Europe/Rome", "Italy", "Italy", true, true},
+    {"it", "Europe/Rome", "Italy", "Italy", false, true},
+    {"poland", "Europe/Warsaw", "Poland", "Poland", true, true},
+    {"pl", "Europe/Warsaw", "Poland", "Poland", true, true},
+    {"czechia", "Europe/Prague", "Czechia", "Czechia", true, true},
+    {"czech republic", "Europe/Prague", "Czech Republic", "Czechia", true,
+     true},
+    {"cz", "Europe/Prague", "Czechia", "Czechia", true, true},
+    {"hungary", "Europe/Budapest", "Hungary", "Hungary", true, true},
+    {"sweden", "Europe/Stockholm", "Sweden", "Sweden", true, true},
+    {"se", "Europe/Stockholm", "Sweden", "Sweden", true, true},
+    {"norway", "Europe/Oslo", "Norway", "Norway", true, true},
+    {"no", "Europe/Oslo", "Norway", "Norway", false, true},
+    {"denmark", "Europe/Copenhagen", "Denmark", "Denmark", true, true},
+    {"dk", "Europe/Copenhagen", "Denmark", "Denmark", true, true},
+    {"finland", "Europe/Helsinki", "Finland", "Finland", true, true},
+    {"fi", "Europe/Helsinki", "Finland", "Finland", true, true},
+    {"greece", "Europe/Athens", "Greece", "Greece", true, true},
+    {"gr", "Europe/Athens", "Greece", "Greece", true, true},
+    {"romania", "Europe/Bucharest", "Romania", "Romania", true, true},
+    {"bulgaria", "Europe/Sofia", "Bulgaria", "Bulgaria", true, true},
+    {"croatia", "Europe/Zagreb", "Croatia", "Croatia", true, true},
+    {"serbia", "Europe/Belgrade", "Serbia", "Serbia", true, true},
+    {"slovakia", "Europe/Bratislava", "Slovakia", "Slovakia", true, true},
+    {"slovenia", "Europe/Ljubljana", "Slovenia", "Slovenia", true, true},
+    {"ukraine", "Europe/Kyiv", "Ukraine", "Ukraine", true, true},
+    {"ua", "Europe/Kyiv", "Ukraine", "Ukraine", true, true},
+    {"turkey", "Europe/Istanbul", "Turkey", "Turkey", true, true},
+    {"tr", "Europe/Istanbul", "Turkey", "Turkey", true, true},
+    {"iceland", "Atlantic/Reykjavik", "Iceland", "Iceland", true, true},
+    {"israel", "Asia/Jerusalem", "Israel", "Israel", true, true},
+    {"uae", "Asia/Dubai", "UAE", "UAE", true, true},
+    {"united arab emirates", "Asia/Dubai", "United Arab Emirates", "UAE", true,
+     true},
+    {"ae", "Asia/Dubai", "UAE", "UAE", true, true},
+    {"saudi arabia", "Asia/Riyadh", "Saudi Arabia", "Saudi Arabia", true, true},
+    {"qatar", "Asia/Qatar", "Qatar", "Qatar", true, true},
+    {"kuwait", "Asia/Kuwait", "Kuwait", "Kuwait", true, true},
+    {"egypt", "Africa/Cairo", "Egypt", "Egypt", true, true},
+    {"eg", "Africa/Cairo", "Egypt", "Egypt", true, true},
+    {"south africa", "Africa/Johannesburg", "South Africa", "South Africa",
+     true, true},
+    {"za", "Africa/Johannesburg", "South Africa", "South Africa", true, true},
+    {"nigeria", "Africa/Lagos", "Nigeria", "Nigeria", true, true},
+    {"kenya", "Africa/Nairobi", "Kenya", "Kenya", true, true},
+    {"morocco", "Africa/Casablanca", "Morocco", "Morocco", true, true},
+    {"iran", "Asia/Tehran", "Iran", "Iran", true, true},
+    {"pakistan", "Asia/Karachi", "Pakistan", "Pakistan", true, true},
+    {"india", "Asia/Kolkata", "India", "India", true, true},
+    {"bangladesh", "Asia/Dhaka", "Bangladesh", "Bangladesh", true, true},
+    {"sri lanka", "Asia/Colombo", "Sri Lanka", "Sri Lanka", true, true},
+    {"nepal", "Asia/Kathmandu", "Nepal", "Nepal", true, true},
+    {"thailand", "Asia/Bangkok", "Thailand", "Thailand", true, true},
+    {"vietnam", "Asia/Ho_Chi_Minh", "Vietnam", "Vietnam", true, true},
+    {"vn", "Asia/Ho_Chi_Minh", "Vietnam", "Vietnam", true, true},
+    {"malaysia", "Asia/Kuala_Lumpur", "Malaysia", "Malaysia", true, true},
+    {"my", "Asia/Kuala_Lumpur", "Malaysia", "Malaysia", false, true},
+    {"singapore", "Asia/Singapore", "Singapore", "Singapore", true, true},
+    {"sg", "Asia/Singapore", "Singapore", "Singapore", true, true},
+    {"philippines", "Asia/Manila", "Philippines", "Philippines", true, true},
+    {"ph", "Asia/Manila", "Philippines", "Philippines", true, true},
+    {"china", "Asia/Shanghai", "China", "China", true, true},
+    {"cn", "Asia/Shanghai", "China", "China", true, true},
+    {"hong kong", "Asia/Hong_Kong", "Hong Kong", "Hong Kong", true, true},
+    {"hk", "Asia/Hong_Kong", "Hong Kong", "Hong Kong", true, true},
+    {"taiwan", "Asia/Taipei", "Taiwan", "Taiwan", true, true},
+    {"tw", "Asia/Taipei", "Taiwan", "Taiwan", true, true},
+    {"japan", "Asia/Tokyo", "Japan", "Japan", true, true},
+    {"jp", "Asia/Tokyo", "Japan", "Japan", true, true},
+    {"south korea", "Asia/Seoul", "South Korea", "South Korea", true, true},
+    {"korea", "Asia/Seoul", "South Korea", "South Korea", true, true},
+    {"kr", "Asia/Seoul", "South Korea", "South Korea", true, true},
+    {"new zealand", "Pacific/Auckland", "New Zealand", "New Zealand", true,
+     true},
+    {"nz", "Pacific/Auckland", "New Zealand", "New Zealand", true, true},
+    {"argentina", "America/Argentina/Buenos_Aires", "Argentina", "Argentina",
+     true, true},
+    {"chile", "America/Santiago", "Chile", "Chile", true, true},
+    {"cl", "America/Santiago", "Chile", "Chile", true, true},
+    {"colombia", "America/Bogota", "Colombia", "Colombia", true, true},
+    {"peru", "America/Lima", "Peru", "Peru", true, true},
+    {"pe", "America/Lima", "Peru", "Peru", false, true},
+    {"venezuela", "America/Caracas", "Venezuela", "Venezuela", true, true},
+    {"uruguay", "America/Montevideo", "Uruguay", "Uruguay", true, true},
+    {"uy", "America/Montevideo", "Uruguay", "Uruguay", true, true},
+    {"costa rica", "America/Costa_Rica", "Costa Rica", "Costa Rica", true,
+     true},
+    {"cr", "America/Costa_Rica", "Costa Rica", "Costa Rica", true, true},
+    {"panama", "America/Panama", "Panama", "Panama", true, true},
+    {"cuba", "America/Havana", "Cuba", "Cuba", true, true},
+    {"jamaica", "America/Jamaica", "Jamaica", "Jamaica", true, true},
+    {"dominican republic", "America/Santo_Domingo", "Dominican Republic",
+     "Dominican Republic", true, true},
+
+    // Multi-timezone countries (city suffix lookup only; don't guess unknown)
+    {"us", "America/New_York", "United States", "US", false, false},
+    {"usa", "America/New_York", "United States", "USA", false, false},
+    {"united states", "America/New_York", "United States", "USA", false,
+     false},
+    {"canada", "America/Toronto", "Canada", "Canada", false, false},
+    {"australia", "Australia/Sydney", "Australia", "Australia", false, false},
+    {"au", "Australia/Sydney", "Australia", "Australia", false, false},
+    {"russia", "Europe/Moscow", "Russia", "Russia", false, false},
+    {"ru", "Europe/Moscow", "Russia", "Russia", false, false},
+    {"brazil", "America/Sao_Paulo", "Brazil", "Brazil", false, false},
+    {"br", "America/Sao_Paulo", "Brazil", "Brazil", false, false},
+    {"mexico", "America/Mexico_City", "Mexico", "Mexico", false, false},
+    {"mx", "America/Mexico_City", "Mexico", "Mexico", false, false},
+    {"indonesia", "Asia/Jakarta", "Indonesia", "Indonesia", false, false},
+};
+
+constexpr CityEntry kCities[] = {
+    // Existing major cities + US state capitals + major US/global metros
+    {"new york", "America/New_York", "New York"},
+    {"new york city", "America/New_York", "New York"},
+    {"nyc", "America/New_York", "New York"},
+    {"boston", "America/New_York", "Boston"},
+    {"miami", "America/New_York", "Miami"},
+    {"washington", "America/New_York", "Washington, DC"},
+    {"washington dc", "America/New_York", "Washington, DC"},
+    {"atlanta", "America/New_York", "Atlanta"},
+    {"philadelphia", "America/New_York", "Philadelphia"},
+    {"pittsburgh", "America/New_York", "Pittsburgh"},
+    {"detroit", "America/Detroit", "Detroit"},
+    {"cleveland", "America/New_York", "Cleveland"},
+    {"cincinnati", "America/New_York", "Cincinnati"},
+    {"columbus", "America/New_York", "Columbus"},
+    {"charlotte", "America/New_York", "Charlotte"},
+    {"raleigh", "America/New_York", "Raleigh"},
+    {"tampa", "America/New_York", "Tampa"},
+    {"orlando", "America/New_York", "Orlando"},
+    {"jacksonville", "America/New_York", "Jacksonville"},
+    {"tallahassee", "America/New_York", "Tallahassee"},
+    {"columbia", "America/New_York", "Columbia"},
+    {"richmond", "America/New_York", "Richmond"},
+    {"baltimore", "America/New_York", "Baltimore"},
+    {"annapolis", "America/New_York", "Annapolis"},
+    {"dover", "America/New_York", "Dover"},
+    {"newark", "America/New_York", "Newark"},
+    {"trenton", "America/New_York", "Trenton"},
+    {"hartford", "America/New_York", "Hartford"},
+    {"providence", "America/New_York", "Providence"},
+    {"concord", "America/New_York", "Concord"},
+    {"montpelier", "America/New_York", "Montpelier"},
+    {"augusta", "America/New_York", "Augusta"},
+    {"harrisburg", "America/New_York", "Harrisburg"},
+    {"albany", "America/New_York", "Albany"},
+    {"buffalo", "America/New_York", "Buffalo"},
+    {"rochester", "America/New_York", "Rochester"},
+    {"lansing", "America/Detroit", "Lansing"},
+    {"indianapolis", "America/Indiana/Indianapolis", "Indianapolis"},
+    {"frankfort", "America/New_York", "Frankfort"},
+    {"louisville", "America/New_York", "Louisville"},
+    {"lexington", "America/New_York", "Lexington"},
+    {"knoxville", "America/New_York", "Knoxville"},
+    {"chattanooga", "America/New_York", "Chattanooga"},
+    {"charleston", "America/New_York", "Charleston"},
+    {"san juan", "America/Puerto_Rico", "San Juan"},
+
+    {"chicago", "America/Chicago", "Chicago"},
+    {"springfield", "America/Chicago", "Springfield"},
+    {"austin", "America/Chicago", "Austin"},
+    {"dallas", "America/Chicago", "Dallas"},
+    {"houston", "America/Chicago", "Houston"},
+    {"san antonio", "America/Chicago", "San Antonio"},
+    {"fort worth", "America/Chicago", "Fort Worth"},
+    {"little rock", "America/Chicago", "Little Rock"},
+    {"fayetteville", "America/Chicago", "Fayetteville"},
+    {"bentonville", "America/Chicago", "Bentonville"},
+    {"baton rouge", "America/Chicago", "Baton Rouge"},
+    {"new orleans", "America/Chicago", "New Orleans"},
+    {"jackson", "America/Chicago", "Jackson"},
+    {"montgomery", "America/Chicago", "Montgomery"},
+    {"birmingham", "America/Chicago", "Birmingham"},
+    {"huntsville", "America/Chicago", "Huntsville"},
+    {"nashville", "America/Chicago", "Nashville"},
+    {"memphis", "America/Chicago", "Memphis"},
+    {"minneapolis", "America/Chicago", "Minneapolis"},
+    {"st paul", "America/Chicago", "St. Paul"},
+    {"saint paul", "America/Chicago", "St. Paul"},
+    {"madison", "America/Chicago", "Madison"},
+    {"milwaukee", "America/Chicago", "Milwaukee"},
+    {"des moines", "America/Chicago", "Des Moines"},
+    {"st louis", "America/Chicago", "St. Louis"},
+    {"saint louis", "America/Chicago", "St. Louis"},
+    {"kansas city", "America/Chicago", "Kansas City"},
+    {"jefferson city", "America/Chicago", "Jefferson City"},
+    {"omaha", "America/Chicago", "Omaha"},
+    {"lincoln", "America/Chicago", "Lincoln"},
+    {"topeka", "America/Chicago", "Topeka"},
+    {"wichita", "America/Chicago", "Wichita"},
+    {"oklahoma city", "America/Chicago", "Oklahoma City"},
+    {"tulsa", "America/Chicago", "Tulsa"},
+    {"fargo", "America/Chicago", "Fargo"},
+    {"bismarck", "America/Chicago", "Bismarck"},
+    {"sioux falls", "America/Chicago", "Sioux Falls"},
+    {"pierre", "America/Chicago", "Pierre"},
+
+    {"denver", "America/Denver", "Denver"},
+    {"boulder", "America/Denver", "Boulder"},
+    {"colorado springs", "America/Denver", "Colorado Springs"},
+    {"salt lake city", "America/Denver", "Salt Lake City"},
+    {"albuquerque", "America/Denver", "Albuquerque"},
+    {"santa fe", "America/Denver", "Santa Fe"},
+    {"cheyenne", "America/Denver", "Cheyenne"},
+    {"helena", "America/Denver", "Helena"},
+    {"billings", "America/Denver", "Billings"},
+    {"boise", "America/Boise", "Boise"},
+    {"el paso", "America/Denver", "El Paso"},
+    {"rapid city", "America/Denver", "Rapid City"},
+    {"phoenix", "America/Phoenix", "Phoenix"},
+    {"tucson", "America/Phoenix", "Tucson"},
+
+    {"san francisco", "America/Los_Angeles", "San Francisco"},
+    {"sf", "America/Los_Angeles", "San Francisco"},
+    {"los angeles", "America/Los_Angeles", "Los Angeles"},
+    {"la", "America/Los_Angeles", "Los Angeles"},
+    {"san diego", "America/Los_Angeles", "San Diego"},
+    {"san jose", "America/Los_Angeles", "San Jose"},
+    {"oakland", "America/Los_Angeles", "Oakland"},
+    {"sacramento", "America/Los_Angeles", "Sacramento"},
+    {"fresno", "America/Los_Angeles", "Fresno"},
+    {"las vegas", "America/Los_Angeles", "Las Vegas"},
+    {"reno", "America/Los_Angeles", "Reno"},
+    {"carson city", "America/Los_Angeles", "Carson City"},
+    {"portland", "America/Los_Angeles", "Portland"},
+    {"salem", "America/Los_Angeles", "Salem"},
+    {"seattle", "America/Los_Angeles", "Seattle"},
+    {"olympia", "America/Los_Angeles", "Olympia"},
+    {"spokane", "America/Los_Angeles", "Spokane"},
+    {"honolulu", "Pacific/Honolulu", "Honolulu"},
+    {"anchorage", "America/Anchorage", "Anchorage"},
+    {"juneau", "America/Anchorage", "Juneau"},
+    {"fairbanks", "America/Anchorage", "Fairbanks"},
+
+    // Canada & Latin America
+    {"toronto", "America/Toronto", "Toronto"},
+    {"montreal", "America/Toronto", "Montreal"},
+    {"ottawa", "America/Toronto", "Ottawa"},
+    {"quebec city", "America/Toronto", "Quebec City"},
+    {"vancouver", "America/Vancouver", "Vancouver"},
+    {"calgary", "America/Edmonton", "Calgary"},
+    {"edmonton", "America/Edmonton", "Edmonton"},
+    {"winnipeg", "America/Winnipeg", "Winnipeg"},
+    {"halifax", "America/Halifax", "Halifax"},
+    {"st johns", "America/St_Johns", "St. John's"},
+    {"mexico city", "America/Mexico_City", "Mexico City"},
+    {"guadalajara", "America/Mexico_City", "Guadalajara"},
+    {"monterrey", "America/Monterrey", "Monterrey"},
+    {"cancun", "America/Cancun", "Cancún"},
+    {"tijuana", "America/Tijuana", "Tijuana"},
+    {"sao paulo", "America/Sao_Paulo", "São Paulo"},
+    {"rio de janeiro", "America/Sao_Paulo", "Rio de Janeiro"},
+    {"buenos aires", "America/Argentina/Buenos_Aires", "Buenos Aires"},
+    {"santiago", "America/Santiago", "Santiago"},
+    {"bogota", "America/Bogota", "Bogotá"},
+    {"lima", "America/Lima", "Lima"},
+    {"caracas", "America/Caracas", "Caracas"},
+    {"havana", "America/Havana", "Havana"},
+    {"panama city", "America/Panama", "Panama City"},
+
+    // Europe
+    {"london", "Europe/London", "London"},
+    {"manchester", "Europe/London", "Manchester"},
+    {"edinburgh", "Europe/London", "Edinburgh"},
+    {"dublin", "Europe/Dublin", "Dublin"},
+    {"lisbon", "Europe/Lisbon", "Lisbon"},
+    {"madrid", "Europe/Madrid", "Madrid"},
+    {"barcelona", "Europe/Madrid", "Barcelona"},
+    {"paris", "Europe/Paris", "Paris"},
+    {"lyon", "Europe/Paris", "Lyon"},
+    {"marseille", "Europe/Paris", "Marseille"},
+    {"brussels", "Europe/Brussels", "Brussels"},
+    {"amsterdam", "Europe/Amsterdam", "Amsterdam"},
+    {"berlin", "Europe/Berlin", "Berlin"},
+    {"munich", "Europe/Berlin", "Munich"},
+    {"frankfurt", "Europe/Berlin", "Frankfurt"},
+    {"hamburg", "Europe/Berlin", "Hamburg"},
+    {"zurich", "Europe/Zurich", "Zurich"},
+    {"geneva", "Europe/Zurich", "Geneva"},
+    {"vienna", "Europe/Vienna", "Vienna"},
+    {"rome", "Europe/Rome", "Rome"},
+    {"milan", "Europe/Rome", "Milan"},
+    {"florence", "Europe/Rome", "Florence"},
+    {"venice", "Europe/Rome", "Venice"},
+    {"naples", "Europe/Rome", "Naples"},
+    {"prague", "Europe/Prague", "Prague"},
+    {"budapest", "Europe/Budapest", "Budapest"},
+    {"warsaw", "Europe/Warsaw", "Warsaw"},
+    {"stockholm", "Europe/Stockholm", "Stockholm"},
+    {"oslo", "Europe/Oslo", "Oslo"},
+    {"copenhagen", "Europe/Copenhagen", "Copenhagen"},
+    {"helsinki", "Europe/Helsinki", "Helsinki"},
+    {"reykjavik", "Atlantic/Reykjavik", "Reykjavik"},
+    {"athens", "Europe/Athens", "Athens"},
+    {"istanbul", "Europe/Istanbul", "Istanbul"},
+    {"moscow", "Europe/Moscow", "Moscow"},
+    {"kyiv", "Europe/Kyiv", "Kyiv"},
+
+    // Middle East, Africa, Asia & Oceania
+    {"cairo", "Africa/Cairo", "Cairo"},
+    {"johannesburg", "Africa/Johannesburg", "Johannesburg"},
+    {"cape town", "Africa/Johannesburg", "Cape Town"},
+    {"lagos", "Africa/Lagos", "Lagos"},
+    {"nairobi", "Africa/Nairobi", "Nairobi"},
+    {"dubai", "Asia/Dubai", "Dubai"},
+    {"riyadh", "Asia/Riyadh", "Riyadh"},
+    {"doha", "Asia/Qatar", "Doha"},
+    {"tel aviv", "Asia/Jerusalem", "Tel Aviv"},
+    {"jerusalem", "Asia/Jerusalem", "Jerusalem"},
+    {"tehran", "Asia/Tehran", "Tehran"},
+    {"karachi", "Asia/Karachi", "Karachi"},
+    {"lahore", "Asia/Karachi", "Lahore"},
+    {"mumbai", "Asia/Kolkata", "Mumbai"},
+    {"delhi", "Asia/Kolkata", "Delhi"},
+    {"bangalore", "Asia/Kolkata", "Bangalore"},
+    {"dhaka", "Asia/Dhaka", "Dhaka"},
+    {"bangkok", "Asia/Bangkok", "Bangkok"},
+    {"ho chi minh", "Asia/Ho_Chi_Minh", "Ho Chi Minh City"},
+    {"hanoi", "Asia/Ho_Chi_Minh", "Hanoi"},
+    {"kuala lumpur", "Asia/Kuala_Lumpur", "Kuala Lumpur"},
+    {"singapore", "Asia/Singapore", "Singapore"},
+    {"jakarta", "Asia/Jakarta", "Jakarta"},
+    {"bali", "Asia/Makassar", "Bali"},
+    {"manila", "Asia/Manila", "Manila"},
+    {"hong kong", "Asia/Hong_Kong", "Hong Kong"},
+    {"shanghai", "Asia/Shanghai", "Shanghai"},
+    {"beijing", "Asia/Shanghai", "Beijing"},
+    {"shenzhen", "Asia/Shanghai", "Shenzhen"},
+    {"guangzhou", "Asia/Shanghai", "Guangzhou"},
+    {"chengdu", "Asia/Shanghai", "Chengdu"},
+    {"taipei", "Asia/Taipei", "Taipei"},
+    {"seoul", "Asia/Seoul", "Seoul"},
+    {"busan", "Asia/Seoul", "Busan"},
+    {"tokyo", "Asia/Tokyo", "Tokyo"},
+    {"osaka", "Asia/Tokyo", "Osaka"},
+    {"kyoto", "Asia/Tokyo", "Kyoto"},
+    {"nagoya", "Asia/Tokyo", "Nagoya"},
+    {"sydney", "Australia/Sydney", "Sydney"},
+    {"melbourne", "Australia/Melbourne", "Melbourne"},
+    {"brisbane", "Australia/Brisbane", "Brisbane"},
+    {"perth", "Australia/Perth", "Perth"},
+    {"adelaide", "Australia/Adelaide", "Adelaide"},
+    {"auckland", "Pacific/Auckland", "Auckland"},
+    {"wellington", "Pacific/Auckland", "Wellington"},
 };
 
 struct ResolvedZone {
@@ -118,20 +739,182 @@ struct ResolvedZone {
   QString label;
 };
 
-std::optional<ResolvedZone> ResolveZone(QStringView raw) {
-  const QString cleaned = raw.trimmed().toString();
-  if (cleaned.isEmpty()) return std::nullopt;
-  const QString lower = cleaned.toLower();
+QString NormalizeLocation(QStringView raw) {
+  QString s = raw.trimmed().toString();
+  while (s.endsWith(u'?')) {
+    s.chop(1);
+    s = s.trimmed();
+  }
+  s.replace(u'.', u' ');
+  static const QRegularExpression ws_re(QStringLiteral("\\s+"));
+  s.replace(ws_re, QStringLiteral(" "));
+  return s.trimmed().toLower();
+}
 
-  if (lower == QLatin1StringView("local") ||
-      lower == QLatin1StringView("here")) {
+QString StripCommasAndNormalize(const QString& s) {
+  QString out = s;
+  out.replace(u',', u' ');
+  static const QRegularExpression ws_re(QStringLiteral("\\s+"));
+  out.replace(ws_re, QStringLiteral(" "));
+  return out.trimmed();
+}
+
+QString TitleCaseWords(const QString& s) {
+  QString out;
+  out.reserve(s.size());
+  bool cap_next = true;
+  for (QChar c : s) {
+    if (c.isSpace() || c == u'-' || c == u'/') {
+      out.append(c);
+      cap_next = true;
+    } else if (cap_next) {
+      out.append(c.toUpper());
+      cap_next = false;
+    } else {
+      out.append(c.toLower());
+    }
+  }
+  return out;
+}
+
+bool IsStopwordOnly(const QString& s) {
+  return s == QLatin1StringView("in") || s == QLatin1StringView("at") ||
+         s == QLatin1StringView("to") || s == QLatin1StringView("for") ||
+         s == QLatin1StringView("of") || s == QLatin1StringView("the") ||
+         s == QLatin1StringView("on") || s == QLatin1StringView("is");
+}
+
+bool IsPlausibleCityPart(const QString& city) {
+  if (city.isEmpty() || IsStopwordOnly(city)) return false;
+  static const QRegularExpression valid_city_re(
+      QStringLiteral("^[\\p{L}][\\p{L}\\s'\\-]*$"));
+  if (!valid_city_re.match(city).hasMatch()) return false;
+  const QStringList words = city.split(u' ', Qt::SkipEmptyParts);
+  return words.size() >= 1 && words.size() <= 4;
+}
+
+std::optional<ResolvedZone> LookupCityOverride(const QString& key) {
+  for (const auto& entry : kCityRegionOverrides) {
+    if (key == QLatin1StringView(entry.key)) {
+      QTimeZone tz{QByteArray(entry.iana_id)};
+      if (tz.isValid()) {
+        return ResolvedZone{tz, QString::fromUtf8(entry.label)};
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<ResolvedZone> LookupCity(const QString& key) {
+  for (const auto& entry : kCities) {
+    if (key == QLatin1StringView(entry.key)) {
+      QTimeZone tz{QByteArray(entry.iana_id)};
+      if (tz.isValid()) {
+        return ResolvedZone{tz, QString::fromUtf8(entry.label)};
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+const RegionEntry* LookupRegion(const QString& key) {
+  for (const auto& r : kRegions) {
+    if (key == QLatin1StringView(r.key)) {
+      return &r;
+    }
+  }
+  return nullptr;
+}
+
+std::optional<ResolvedZone> FindIanaCityZone(const QString& lower_city) {
+  static const QHash<QString, QByteArray> kIanaCities = [] {
+    QHash<QString, QByteArray> map;
+    static constexpr const char* kPrefixes[] = {
+        "America/",   "Europe/", "Asia/",     "Pacific/",
+        "Australia/", "Africa/", "Atlantic/", "Indian/",
+    };
+    const QList<QByteArray> all_ids = QTimeZone::availableTimeZoneIds();
+    for (const QByteArray& id : all_ids) {
+      bool ok_prefix = false;
+      for (const char* prefix : kPrefixes) {
+        if (id.startsWith(prefix)) {
+          ok_prefix = true;
+          break;
+        }
+      }
+      if (!ok_prefix) continue;
+      const int slash = id.lastIndexOf('/');
+      if (slash < 0 || slash + 1 >= id.size()) continue;
+      QString seg = QString::fromLatin1(id.mid(slash + 1))
+                        .replace(u'_', u' ')
+                        .toLower();
+      if (!seg.isEmpty() && !map.contains(seg)) {
+        map.insert(seg, id);
+      }
+    }
+    return map;
+  }();
+
+  const auto it = kIanaCities.constFind(lower_city);
+  if (it == kIanaCities.constEnd()) return std::nullopt;
+  QTimeZone tz(it.value());
+  if (!tz.isValid()) return std::nullopt;
+  return ResolvedZone{tz, TitleCaseWords(lower_city)};
+}
+
+std::optional<ResolvedZone> ResolveCityWithRegion(const QString& city_part,
+                                                  const QString& region_part) {
+  if (!IsPlausibleCityPart(city_part)) return std::nullopt;
+  const RegionEntry* region = LookupRegion(region_part);
+  if (!region) return std::nullopt;
+
+  const QString combined = city_part + u' ' + region_part;
+  if (auto ov = LookupCityOverride(combined)) {
+    return ov;
+  }
+
+  if (!region->allow_unknown_city_fallback) {
+    if (auto c = LookupCity(city_part)) {
+      return ResolvedZone{
+          c->tz, QString("%1, %2").arg(c->label,
+                                       QString::fromUtf8(region->suffix_label))};
+    }
+    if (auto iana = FindIanaCityZone(city_part)) {
+      return ResolvedZone{
+          iana->tz,
+          QString("%1, %2")
+              .arg(iana->label, QString::fromUtf8(region->suffix_label))};
+    }
+    return std::nullopt;
+  }
+
+  QTimeZone tz{QByteArray(region->iana_id)};
+  if (!tz.isValid()) return std::nullopt;
+  return ResolvedZone{
+      tz, QString("%1, %2")
+              .arg(TitleCaseWords(city_part),
+                   QString::fromUtf8(region->suffix_label))};
+}
+
+std::optional<ResolvedZone> ResolveZone(QStringView raw) {
+  const QString cleaned_punct = raw.trimmed().toString();
+  const QString lower = NormalizeLocation(raw);
+  if (lower.isEmpty()) return std::nullopt;
+
+  const QString no_comma = StripCommasAndNormalize(lower);
+  if (no_comma.isEmpty() || IsStopwordOnly(no_comma)) return std::nullopt;
+
+  // Layer 0: local / here
+  if (no_comma == QLatin1StringView("local") ||
+      no_comma == QLatin1StringView("here")) {
     QTimeZone local = QTimeZone::systemTimeZone();
     return ResolvedZone{local,
                         local.abbreviation(QDateTime::currentDateTimeUtc())};
   }
 
-  for (const auto& alias : kZoneAliases) {
-    if (lower == QLatin1StringView(alias.key)) {
+  // Layer 1: exact normalized match across aliases, overrides, cities, regions
+  for (const auto& alias : kFixedAndZoneAliases) {
+    if (no_comma == QLatin1StringView(alias.key)) {
       QTimeZone tz =
           alias.iana_id
               ? QTimeZone(QByteArray(alias.iana_id))
@@ -142,17 +925,61 @@ std::optional<ResolvedZone> ResolveZone(QStringView raw) {
     }
   }
 
-  // Allow direct IANA IDs like "America/New_York" or "Europe/Paris"
-  // (case-insensitive search over available IDs when '/' is present).
-  if (cleaned.contains(u'/')) {
-    QTimeZone direct(cleaned.toUtf8());
+  if (auto ov = LookupCityOverride(no_comma)) {
+    return ov;
+  }
+
+  if (auto c = LookupCity(no_comma)) {
+    return c;
+  }
+
+  if (const RegionEntry* region = LookupRegion(no_comma);
+      region && region->allow_standalone) {
+    QTimeZone tz{QByteArray(region->iana_id)};
+    if (tz.isValid()) {
+      return ResolvedZone{tz, QString::fromUtf8(region->display_label)};
+    }
+  }
+
+  // Layer 2: <city>, <region> or <city> <region>
+  if (lower.contains(u',')) {
+    const qsizetype comma = lower.lastIndexOf(u',');
+    const QString city_part = StripCommasAndNormalize(lower.left(comma));
+    const QString region_part = StripCommasAndNormalize(lower.mid(comma + 1));
+    if (auto resolved = ResolveCityWithRegion(city_part, region_part)) {
+      return resolved;
+    }
+  } else {
+    const QStringList words = no_comma.split(u' ', Qt::SkipEmptyParts);
+    for (qsizetype tail_len = 2; tail_len >= 1; --tail_len) {
+      if (words.size() > tail_len) {
+        const QString city_part =
+            QStringList(words.mid(0, words.size() - tail_len)).join(u' ');
+        const QString region_part =
+            QStringList(words.mid(words.size() - tail_len)).join(u' ');
+        if (auto resolved = ResolveCityWithRegion(city_part, region_part)) {
+          return resolved;
+        }
+      }
+    }
+  }
+
+  // Layer 3: direct IANA ID when '/' is present, or IANA city-segment lookup.
+  if (cleaned_punct.contains(u'/')) {
+    QString direct_cand = cleaned_punct;
+    while (direct_cand.endsWith(u'?')) {
+      direct_cand.chop(1);
+      direct_cand = direct_cand.trimmed();
+    }
+    QTimeZone direct(direct_cand.toUtf8());
     if (direct.isValid() &&
-        QTimeZone::availableTimeZoneIds().contains(cleaned.toUtf8())) {
-      return ResolvedZone{direct, cleaned};
+        QTimeZone::availableTimeZoneIds().contains(direct_cand.toUtf8())) {
+      return ResolvedZone{direct, direct_cand};
     }
     const QList<QByteArray> all_ids = QTimeZone::availableTimeZoneIds();
     for (const QByteArray& id : all_ids) {
-      if (QString::fromLatin1(id).compare(cleaned, Qt::CaseInsensitive) == 0) {
+      if (QString::fromLatin1(id).compare(direct_cand, Qt::CaseInsensitive) ==
+          0) {
         QTimeZone tz(id);
         if (tz.isValid()) {
           return ResolvedZone{tz, QString::fromLatin1(id)};
@@ -160,7 +987,8 @@ std::optional<ResolvedZone> ResolveZone(QStringView raw) {
       }
     }
   }
-  return std::nullopt;
+
+  return FindIanaCityZone(no_comma);
 }
 
 QString FormatZoneSuffix(const QDateTime& dt, const ResolvedZone& z) {
@@ -394,7 +1222,12 @@ std::optional<TimeDateAnswer> TryDateMath(const QString& trimmed,
 std::optional<TimeDateAnswer> TryCurrentTimeInZone(const QString& trimmed,
                                                    int64_t now_epoch) {
   static const QRegularExpression time_in_re(
-      QStringLiteral("^(?:time|now)\\s+(?:in\\s+)?(.+)$"),
+      QStringLiteral(
+          "^(?:what(?:'s|s)?\\s+(?:is\\s+)?the\\s+time|"
+          "what\\s+time\\s+is\\s+it|"
+          "(?:current|local)\\s+time|"
+          "time|now)"
+          "\\s+(?:(?:in|at)\\s+)?(.+?)\\s*\\??$"),
       QRegularExpression::CaseInsensitiveOption);
   auto m = time_in_re.match(trimmed);
   if (!m.hasMatch()) return std::nullopt;
@@ -416,11 +1249,10 @@ std::optional<TimeDateAnswer> TryCurrentTimeInZone(const QString& trimmed,
 
 std::optional<TimeDateAnswer> TryTimeConversion(const QString& trimmed,
                                                 int64_t now_epoch) {
-  static const QRegularExpression conv_re(
-      QStringLiteral("^(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?\\s+(.+?)\\s+"
-                     "(?:in|to)\\s+(.+)$"),
+  static const QRegularExpression time_head_re(
+      QStringLiteral("^(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?\\s+(.+?)\\s*\\??$"),
       QRegularExpression::CaseInsensitiveOption);
-  auto m = conv_re.match(trimmed);
+  auto m = time_head_re.match(trimmed);
   if (!m.hasMatch()) return std::nullopt;
 
   int hour = m.captured(1).toInt();
@@ -436,8 +1268,28 @@ std::optional<TimeDateAnswer> TryTimeConversion(const QString& trimmed,
     if (hour < 0 || hour > 23) return std::nullopt;
   }
 
-  std::optional<ResolvedZone> src = ResolveZone(m.captured(4));
-  std::optional<ResolvedZone> dst = ResolveZone(m.captured(5));
+  const QString remainder = m.captured(4);
+  static const QRegularExpression sep_re(
+      QStringLiteral("\\s+(?:in|to)\\s+"),
+      QRegularExpression::CaseInsensitiveOption);
+
+  std::optional<ResolvedZone> src;
+  std::optional<ResolvedZone> dst;
+  qsizetype offset = 0;
+  while (true) {
+    QRegularExpressionMatch sm = sep_re.match(remainder, offset);
+    if (!sm.hasMatch()) break;
+    const QString left = remainder.left(sm.capturedStart()).trimmed();
+    const QString right = remainder.mid(sm.capturedEnd()).trimmed();
+    auto cand_src = ResolveZone(left);
+    auto cand_dst = ResolveZone(right);
+    if (cand_src.has_value() && cand_dst.has_value()) {
+      src = std::move(cand_src);
+      dst = std::move(cand_dst);
+      break;
+    }
+    offset = sm.capturedStart() + 1;
+  }
   if (!src.has_value() || !dst.has_value()) return std::nullopt;
 
   const QDate src_today =
