@@ -27,6 +27,7 @@ struct RegionEntry {
   const char* suffix_label;
   bool allow_standalone;
   bool allow_unknown_city_fallback;
+  QLocale::Territory territory = QLocale::AnyTerritory;
 };
 
 struct CityEntry {
@@ -129,6 +130,8 @@ constexpr CityEntry kCityRegionOverrides[] = {
     {"gary indiana", "America/Chicago", "Gary, IN"},
     {"rapid city sd", "America/Denver", "Rapid City, SD"},
     {"rapid city south dakota", "America/Denver", "Rapid City, SD"},
+    {"coeur dalene id", "America/Los_Angeles", "Coeur d'Alene, ID"},
+    {"coeur dalene idaho", "America/Los_Angeles", "Coeur d'Alene, ID"},
     {"coeur d alene id", "America/Los_Angeles", "Coeur d'Alene, ID"},
     {"coeur d alene idaho", "America/Los_Angeles", "Coeur d'Alene, ID"},
     {"ontario or", "America/Denver", "Ontario, OR"},
@@ -145,6 +148,7 @@ constexpr CityEntry kCityRegionOverrides[] = {
     {"vancouver canada", "America/Vancouver", "Vancouver, Canada"},
     {"london on", "America/Toronto", "London, ON"},
     {"london ontario", "America/Toronto", "London, ON"},
+    {"london canada", "America/Toronto", "London, Canada"},
     {"london uk", "Europe/London", "London, UK"},
     {"london england", "Europe/London", "London, UK"},
     {"toronto ca", "America/Toronto", "Toronto, Canada"},
@@ -154,6 +158,13 @@ constexpr CityEntry kCityRegionOverrides[] = {
     {"ottawa ca", "America/Toronto", "Ottawa, Canada"},
     {"winnipeg ca", "America/Winnipeg", "Winnipeg, Canada"},
     {"halifax ca", "America/Halifax", "Halifax, Canada"},
+    {"victoria ca", "America/Vancouver", "Victoria, Canada"},
+    {"hamilton ca", "America/Toronto", "Hamilton, Canada"},
+    {"quebec ca", "America/Toronto", "Quebec, Canada"},
+    {"quebec city ca", "America/Toronto", "Quebec City, Canada"},
+    {"saskatoon ca", "America/Regina", "Saskatoon, Canada"},
+    {"regina ca", "America/Regina", "Regina, Canada"},
+    {"st johns ca", "America/St_Johns", "St. John's, Canada"},
     {"cambridge ma", "America/New_York", "Cambridge, MA"},
     {"cambridge massachusetts", "America/New_York", "Cambridge, MA"},
     {"cambridge uk", "Europe/London", "Cambridge, UK"},
@@ -259,6 +270,7 @@ constexpr RegionEntry kRegions[] = {
     {"missouri", "America/Chicago", "Missouri", "MO", true, true},
     {"mo", "America/Chicago", "Missouri", "MO", true, true},
     {"montana", "America/Denver", "Montana", "MT", true, true},
+    {"mt", "America/Denver", "Montana", "MT", false, true},
     {"nebraska", "America/Chicago", "Nebraska", "NE", true, true},
     {"ne", "America/Chicago", "Nebraska", "NE", true, true},
     {"nevada", "America/Los_Angeles", "Nevada", "NV", true, true},
@@ -362,7 +374,7 @@ constexpr RegionEntry kRegions[] = {
      true},
 
     // Single-timezone countries & territories
-    {"uk", "Europe/London", "London", "UK", true, true},
+    {"uk", "Europe/London", "United Kingdom", "UK", true, true},
     {"gb", "Europe/London", "United Kingdom", "UK", true, true},
     {"united kingdom", "Europe/London", "United Kingdom", "UK", true, true},
     {"britain", "Europe/London", "United Kingdom", "UK", true, true},
@@ -482,20 +494,32 @@ constexpr RegionEntry kRegions[] = {
      "Dominican Republic", true, true},
 
     // Multi-timezone countries (city suffix lookup only; don't guess unknown)
-    {"us", "America/New_York", "United States", "US", false, false},
-    {"usa", "America/New_York", "United States", "USA", false, false},
-    {"united states", "America/New_York", "United States", "USA", false,
-     false},
-    {"canada", "America/Toronto", "Canada", "Canada", false, false},
-    {"australia", "Australia/Sydney", "Australia", "Australia", false, false},
-    {"au", "Australia/Sydney", "Australia", "Australia", false, false},
-    {"russia", "Europe/Moscow", "Russia", "Russia", false, false},
-    {"ru", "Europe/Moscow", "Russia", "Russia", false, false},
-    {"brazil", "America/Sao_Paulo", "Brazil", "Brazil", false, false},
-    {"br", "America/Sao_Paulo", "Brazil", "Brazil", false, false},
-    {"mexico", "America/Mexico_City", "Mexico", "Mexico", false, false},
-    {"mx", "America/Mexico_City", "Mexico", "Mexico", false, false},
-    {"indonesia", "Asia/Jakarta", "Indonesia", "Indonesia", false, false},
+    {"us", "America/New_York", "United States", "US", false, false,
+     QLocale::UnitedStates},
+    {"usa", "America/New_York", "United States", "USA", false, false,
+     QLocale::UnitedStates},
+    {"united states", "America/New_York", "United States", "USA", false, false,
+     QLocale::UnitedStates},
+    {"canada", "America/Toronto", "Canada", "Canada", false, false,
+     QLocale::Canada},
+    {"australia", "Australia/Sydney", "Australia", "Australia", false, false,
+     QLocale::Australia},
+    {"au", "Australia/Sydney", "Australia", "Australia", false, false,
+     QLocale::Australia},
+    {"russia", "Europe/Moscow", "Russia", "Russia", false, false,
+     QLocale::Russia},
+    {"ru", "Europe/Moscow", "Russia", "Russia", false, false,
+     QLocale::Russia},
+    {"brazil", "America/Sao_Paulo", "Brazil", "Brazil", false, false,
+     QLocale::Brazil},
+    {"br", "America/Sao_Paulo", "Brazil", "Brazil", false, false,
+     QLocale::Brazil},
+    {"mexico", "America/Mexico_City", "Mexico", "Mexico", false, false,
+     QLocale::Mexico},
+    {"mx", "America/Mexico_City", "Mexico", "Mexico", false, false,
+     QLocale::Mexico},
+    {"indonesia", "Asia/Jakarta", "Indonesia", "Indonesia", false, false,
+     QLocale::Indonesia},
 };
 
 constexpr CityEntry kCities[] = {
@@ -507,6 +531,7 @@ constexpr CityEntry kCities[] = {
     {"miami", "America/New_York", "Miami"},
     {"washington", "America/New_York", "Washington, DC"},
     {"washington dc", "America/New_York", "Washington, DC"},
+    {"washington d c", "America/New_York", "Washington, DC"},
     {"atlanta", "America/New_York", "Atlanta"},
     {"philadelphia", "America/New_York", "Philadelphia"},
     {"pittsburgh", "America/New_York", "Pittsburgh"},
@@ -745,6 +770,8 @@ QString NormalizeLocation(QStringView raw) {
     s.chop(1);
     s = s.trimmed();
   }
+  s.remove(u'\'');
+  s.remove(u'\u2019');
   s.replace(u'.', u' ');
   static const QRegularExpression ws_re(QStringLiteral("\\s+"));
   s.replace(ws_re, QStringLiteral(" "));
@@ -874,16 +901,24 @@ std::optional<ResolvedZone> ResolveCityWithRegion(const QString& city_part,
   }
 
   if (!region->allow_unknown_city_fallback) {
+    const QLocale::Territory expected_territory = region->territory;
     if (auto c = LookupCity(city_part)) {
-      return ResolvedZone{
-          c->tz, QString("%1, %2").arg(c->label,
-                                       QString::fromUtf8(region->suffix_label))};
+      if (expected_territory == QLocale::AnyTerritory ||
+          c->tz.territory() == expected_territory) {
+        return ResolvedZone{
+            c->tz,
+            QString("%1, %2").arg(c->label,
+                                  QString::fromUtf8(region->suffix_label))};
+      }
     }
     if (auto iana = FindIanaCityZone(city_part)) {
-      return ResolvedZone{
-          iana->tz,
-          QString("%1, %2")
-              .arg(iana->label, QString::fromUtf8(region->suffix_label))};
+      if (expected_territory == QLocale::AnyTerritory ||
+          iana->tz.territory() == expected_territory) {
+        return ResolvedZone{
+            iana->tz,
+            QString("%1, %2")
+                .arg(iana->label, QString::fromUtf8(region->suffix_label))};
+      }
     }
     return std::nullopt;
   }
@@ -908,8 +943,8 @@ std::optional<ResolvedZone> ResolveZone(QStringView raw) {
   if (no_comma == QLatin1StringView("local") ||
       no_comma == QLatin1StringView("here")) {
     QTimeZone local = QTimeZone::systemTimeZone();
-    return ResolvedZone{local,
-                        local.abbreviation(QDateTime::currentDateTimeUtc())};
+    if (!local.isValid()) return std::nullopt;
+    return ResolvedZone{local, QStringLiteral("Local")};
   }
 
   // Layer 1: exact normalized match across aliases, overrides, cities, regions
@@ -951,7 +986,7 @@ std::optional<ResolvedZone> ResolveZone(QStringView raw) {
     }
   } else {
     const QStringList words = no_comma.split(u' ', Qt::SkipEmptyParts);
-    for (qsizetype tail_len = 2; tail_len >= 1; --tail_len) {
+    for (qsizetype tail_len = 3; tail_len >= 1; --tail_len) {
       if (words.size() > tail_len) {
         const QString city_part =
             QStringList(words.mid(0, words.size() - tail_len)).join(u' ');
@@ -971,19 +1006,20 @@ std::optional<ResolvedZone> ResolveZone(QStringView raw) {
       direct_cand.chop(1);
       direct_cand = direct_cand.trimmed();
     }
-    QTimeZone direct(direct_cand.toUtf8());
-    if (direct.isValid() &&
-        QTimeZone::availableTimeZoneIds().contains(direct_cand.toUtf8())) {
-      return ResolvedZone{direct, direct_cand};
-    }
-    const QList<QByteArray> all_ids = QTimeZone::availableTimeZoneIds();
-    for (const QByteArray& id : all_ids) {
-      if (QString::fromLatin1(id).compare(direct_cand, Qt::CaseInsensitive) ==
-          0) {
-        QTimeZone tz(id);
-        if (tz.isValid()) {
-          return ResolvedZone{tz, QString::fromLatin1(id)};
-        }
+    static const QHash<QString, QByteArray> kIanaByLowerId = [] {
+      QHash<QString, QByteArray> map;
+      const QList<QByteArray> all_ids = QTimeZone::availableTimeZoneIds();
+      map.reserve(all_ids.size());
+      for (const QByteArray& id : all_ids) {
+        map.insert(QString::fromLatin1(id).toLower(), id);
+      }
+      return map;
+    }();
+    const auto it = kIanaByLowerId.constFind(direct_cand.toLower());
+    if (it != kIanaByLowerId.constEnd()) {
+      QTimeZone tz(it.value());
+      if (tz.isValid()) {
+        return ResolvedZone{tz, QString::fromLatin1(it.value())};
       }
     }
   }
@@ -1003,6 +1039,9 @@ QString FormatZoneSuffix(const QDateTime& dt, const ResolvedZone& z) {
                                     .arg(sign)
                                     .arg(abs_mins / 60)
                                     .arg(abs_mins % 60, 2, 10, QChar('0'));
+  if (z.label.contains(QStringLiteral("(UTC"))) {
+    return z.label;
+  }
   if (!abbr.isEmpty() && !abbr.startsWith(QStringLiteral("UTC"))) {
     return QString("%1 · %2 (%3)").arg(z.label, abbr, utc_off);
   }
@@ -1055,6 +1094,17 @@ std::optional<QDate> ParseTargetDate(const QString& text, const QDate& ref,
       return d.isValid() ? std::optional<QDate>(d) : std::nullopt;
     }
     int year = ref.year();
+    if (*month == 2 && day == 29) {
+      for (int step = 0; step <= 8; ++step) {
+        const int cand_year = future_bias ? (year + step) : (year - step);
+        QDate d(cand_year, 2, 29);
+        if (d.isValid() &&
+            ((future_bias && d >= ref) || (!future_bias && d <= ref))) {
+          return d;
+        }
+      }
+      return std::nullopt;
+    }
     QDate d(year, *month, day);
     if (!d.isValid()) return std::nullopt;
     if (future_bias && d < ref) {
@@ -1078,6 +1128,7 @@ std::optional<TimeDateAnswer> TryUnixTimestamp(const QString& trimmed,
         QDateTime::fromSecsSinceEpoch(now_epoch, QTimeZone::utc());
     const QDateTime local =
         QDateTime::fromSecsSinceEpoch(now_epoch, QTimeZone::systemTimeZone());
+    if (!utc.isValid() || !local.isValid()) return std::nullopt;
     const QString sec_str = QString::number(now_epoch);
     return TimeDateAnswer{
         sec_str,
@@ -1118,7 +1169,7 @@ std::optional<TimeDateAnswer> TryUnixTimestamp(const QString& trimmed,
   const QDateTime utc = QDateTime::fromSecsSinceEpoch(secs, QTimeZone::utc());
   const QDateTime local =
       QDateTime::fromSecsSinceEpoch(secs, QTimeZone::systemTimeZone());
-  if (!utc.isValid()) return std::nullopt;
+  if (!utc.isValid() || !local.isValid()) return std::nullopt;
 
   const QString iso = utc.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss'Z'"));
   const QString title = QLocale::c().toString(
@@ -1327,7 +1378,7 @@ std::optional<TimeDateAnswer> TryTimeConversion(const QString& trimmed,
 std::optional<TimeDateAnswer> EvaluateTimeDate(QStringView query,
                                                int64_t now_epoch) {
   const QString trimmed = query.trimmed().toString();
-  if (trimmed.isEmpty()) return std::nullopt;
+  if (trimmed.isEmpty() || trimmed.size() > 128) return std::nullopt;
 
   if (auto ts = TryUnixTimestamp(trimmed, now_epoch)) {
     return ts;

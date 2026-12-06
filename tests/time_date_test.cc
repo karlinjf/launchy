@@ -258,5 +258,121 @@ TEST(TimeDateTest, ResolvesCitiesWithStatesCountriesAndNaturalPhrasing) {
   EXPECT_FALSE(EvaluateTimeDate(u"time tracker", kRefEpoch).has_value());
 }
 
+TEST(TimeDateTest, HandlesDisambiguationApostrophesLeapDayAndGuards) {
+  // Query length > 128 rejected early.
+  const QString long_query = QStringLiteral("time in ") + QString(130, u'a');
+  EXPECT_FALSE(EvaluateTimeDate(long_query, kRefEpoch).has_value());
+
+  // Wrong-country fallback prevented for multi-zone countries.
+  EXPECT_FALSE(EvaluateTimeDate(u"time in paris usa", kRefEpoch).has_value());
+  EXPECT_FALSE(EvaluateTimeDate(u"time in perth canada", kRefEpoch).has_value());
+
+  auto chicago_usa = EvaluateTimeDate(u"time in chicago usa", kRefEpoch);
+  ASSERT_TRUE(chicago_usa.has_value());
+  EXPECT_TRUE(chicago_usa->title.contains("1:00 PM"));
+  EXPECT_TRUE(chicago_usa->subtitle.contains("Chicago, USA"));
+
+  // London, Canada & Canadian <city> ca overrides.
+  auto london_ca = EvaluateTimeDate(u"time in london canada", kRefEpoch);
+  ASSERT_TRUE(london_ca.has_value());
+  EXPECT_TRUE(london_ca->title.contains("2:00 PM"));
+  EXPECT_TRUE(london_ca->subtitle.contains("London, Canada"));
+
+  auto victoria_ca = EvaluateTimeDate(u"time in victoria ca", kRefEpoch);
+  ASSERT_TRUE(victoria_ca.has_value());
+  EXPECT_TRUE(victoria_ca->title.contains("12:00 PM"));
+  EXPECT_TRUE(victoria_ca->subtitle.contains("Victoria, Canada"));
+
+  auto hamilton_ca = EvaluateTimeDate(u"time in hamilton ca", kRefEpoch);
+  ASSERT_TRUE(hamilton_ca.has_value());
+  EXPECT_TRUE(hamilton_ca->title.contains("2:00 PM"));
+
+  auto quebec_ca = EvaluateTimeDate(u"time in quebec ca", kRefEpoch);
+  ASSERT_TRUE(quebec_ca.has_value());
+  EXPECT_TRUE(quebec_ca->title.contains("2:00 PM"));
+
+  auto saskatoon_ca = EvaluateTimeDate(u"time in saskatoon ca", kRefEpoch);
+  ASSERT_TRUE(saskatoon_ca.has_value());
+  EXPECT_TRUE(saskatoon_ca->title.contains("1:00 PM"));
+
+  auto regina_ca = EvaluateTimeDate(u"time in regina ca", kRefEpoch);
+  ASSERT_TRUE(regina_ca.has_value());
+  EXPECT_TRUE(regina_ca->title.contains("1:00 PM"));
+
+  auto st_johns_ca = EvaluateTimeDate(u"time in st. john's ca", kRefEpoch);
+  ASSERT_TRUE(st_johns_ca.has_value());
+  EXPECT_TRUE(st_johns_ca->title.contains("3:30 PM"));
+
+  // Montana "mt" vs Mountain Time "mt".
+  auto bozeman_mt = EvaluateTimeDate(u"time in bozeman mt", kRefEpoch);
+  ASSERT_TRUE(bozeman_mt.has_value());
+  EXPECT_TRUE(bozeman_mt->title.contains("12:00 PM"));
+  EXPECT_TRUE(bozeman_mt->subtitle.contains("Bozeman, MT"));
+
+  auto standalone_mt = EvaluateTimeDate(u"time in mt", kRefEpoch);
+  ASSERT_TRUE(standalone_mt.has_value());
+  EXPECT_TRUE(standalone_mt->subtitle.contains("Mountain Time"));
+
+  // UK display label and no duplicated UTC suffix.
+  auto uk = EvaluateTimeDate(u"time in uk", kRefEpoch);
+  ASSERT_TRUE(uk.has_value());
+  EXPECT_TRUE(uk->subtitle.contains("United Kingdom"));
+
+  auto pst = EvaluateTimeDate(u"time in pst", kRefEpoch);
+  ASSERT_TRUE(pst.has_value());
+  EXPECT_EQ(pst->subtitle, "PST (UTC-8)");
+
+  // Apostrophes, Washington D.C., and 3-word regions.
+  auto coeur = EvaluateTimeDate(u"time in coeur d'alene id", kRefEpoch);
+  ASSERT_TRUE(coeur.has_value());
+  EXPECT_TRUE(coeur->title.contains("11:00 AM"));
+
+  auto st_johns = EvaluateTimeDate(u"time in st. john's", kRefEpoch);
+  ASSERT_TRUE(st_johns.has_value());
+  EXPECT_TRUE(st_johns->title.contains("3:30 PM"));
+
+  auto dc = EvaluateTimeDate(u"time in washington d.c.", kRefEpoch);
+  ASSERT_TRUE(dc.has_value());
+  EXPECT_TRUE(dc->title.contains("2:00 PM"));
+  EXPECT_TRUE(dc->subtitle.contains("Washington, DC"));
+
+  auto nsw =
+      EvaluateTimeDate(u"time in newcastle new south wales", kRefEpoch);
+  ASSERT_TRUE(nsw.has_value());
+  EXPECT_TRUE(nsw->title.contains("6:00 AM"));
+  EXPECT_TRUE(nsw->title.contains("Dec 5"));
+
+  auto uae =
+      EvaluateTimeDate(u"time in abu dhabi united arab emirates", kRefEpoch);
+  ASSERT_TRUE(uae.has_value());
+  EXPECT_TRUE(uae->title.contains("11:00 PM"));
+
+  // Leap day target in non-leap year.
+  const QDate local_today =
+      QDateTime::fromSecsSinceEpoch(kRefEpoch, QTimeZone::systemTimeZone())
+          .date();
+  auto until_feb29 = EvaluateTimeDate(u"days until feb 29", kRefEpoch);
+  ASSERT_TRUE(until_feb29.has_value());
+  EXPECT_EQ(until_feb29->copy_text,
+            QString::number(local_today.daysTo(QDate(2028, 2, 29))));
+  EXPECT_TRUE(until_feb29->subtitle.contains("2028-02-29"));
+
+  auto since_feb29 = EvaluateTimeDate(u"days since feb 29", kRefEpoch);
+  ASSERT_TRUE(since_feb29.has_value());
+  EXPECT_EQ(since_feb29->copy_text,
+            QString::number(QDate(2024, 2, 29).daysTo(local_today)));
+  EXPECT_TRUE(since_feb29->subtitle.contains("2024-02-29"));
+
+  // "local" / "here" label and case-insensitive IANA lookup.
+  auto local_time = EvaluateTimeDate(u"time in local", kRefEpoch);
+  ASSERT_TRUE(local_time.has_value());
+  EXPECT_TRUE(local_time->subtitle.startsWith("Local"));
+
+  auto lower_iana = EvaluateTimeDate(u"now in europe/paris", kRefEpoch);
+  ASSERT_TRUE(lower_iana.has_value());
+  EXPECT_TRUE(lower_iana->title.contains("8:00 PM"));
+  EXPECT_TRUE(lower_iana->subtitle.contains("Europe/Paris"));
+}
+
 }  // namespace
 }  // namespace launchy
