@@ -17,7 +17,6 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -189,6 +188,27 @@ QString System32BinaryPath(const wchar_t* filename) {
   buf.resize(len);
   const QString dir = QString::fromStdWString(buf);
   return QDir::toNativeSeparators(dir + u'/' + QString::fromWCharArray(filename));
+}
+
+bool ShellOpenWithCom(const QString& target, const QString& args,
+                      const QString& workdir) {
+  ComInitGuard com;
+  if (!com.Ok()) return false;
+
+  const std::wstring wtarget = target.toStdWString();
+  const std::wstring wargs = args.toStdWString();
+  const std::wstring wdir = workdir.toStdWString();
+
+  SHELLEXECUTEINFOW sei{};
+  sei.cbSize = sizeof(sei);
+  sei.fMask = 0;
+  sei.hwnd = nullptr;
+  sei.lpVerb = L"open";
+  sei.lpFile = wtarget.c_str();
+  sei.lpParameters = wargs.empty() ? nullptr : wargs.c_str();
+  sei.lpDirectory = wdir.empty() ? nullptr : wdir.c_str();
+  sei.nShow = SW_SHOWNORMAL;
+  return ::ShellExecuteExW(&sei) != FALSE;
 }
 
 bool ResolveShellLink(const QString& lnk_path, QString* target_out,
@@ -456,7 +476,11 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
   }
   if (action_id == QLatin1StringView("open_file") ||
       item.kind == ItemKind::kFile || item.kind == ItemKind::kDirectory) {
-    return QDesktopServices::openUrl(QUrl::fromLocalFile(item.target));
+    const QFileInfo info(item.target);
+    const QString workdir = QDir::toNativeSeparators(
+        info.isDir() ? info.absoluteFilePath() : info.absolutePath());
+    return ShellOpenWithCom(QDir::toNativeSeparators(item.target), QString(),
+                            workdir);
   }
   if (action_id == QLatin1StringView("open_and_copy")) {
     if (!item.copy_text.isEmpty()) {
@@ -487,11 +511,7 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
   const QString workdir = QDir::toNativeSeparators(
       item.working_dir.isEmpty() ? QDir::homePath() : item.working_dir);
   if (item.exec_argv.size() == 1) {
-    const std::wstring wprog = program.toStdWString();
-    const std::wstring wdir = workdir.toStdWString();
-    HINSTANCE res = ::ShellExecuteW(nullptr, L"open", wprog.c_str(), nullptr,
-                                    wdir.c_str(), SW_SHOWNORMAL);
-    return reinterpret_cast<intptr_t>(res) > 32;
+    return ShellOpenWithCom(program, QString(), workdir);
   }
 
   QStringList args = item.exec_argv.mid(1);
@@ -515,12 +535,7 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
                                        QDir::toNativeSeparators(eff_dir), &pid);
       }
     }
-    const std::wstring wprog = program.toStdWString();
-    const std::wstring wargs = JoinWinCmdArgs(args).toStdWString();
-    const std::wstring wdir = workdir.toStdWString();
-    HINSTANCE res = ::ShellExecuteW(nullptr, L"open", wprog.c_str(),
-                                    wargs.c_str(), wdir.c_str(), SW_SHOWNORMAL);
-    return reinterpret_cast<intptr_t>(res) > 32;
+    return ShellOpenWithCom(program, JoinWinCmdArgs(args), workdir);
   }
 
   qint64 pid = 0;
@@ -531,7 +546,7 @@ bool WinPlatform::OpenUrl(QStringView url) const {
   if (!IsAllowedWebUrl(url)) {
     return false;
   }
-  return QDesktopServices::openUrl(QUrl(url.trimmed().toString()));
+  return ShellOpenWithCom(url.trimmed().toString(), QString(), QString());
 }
 
 bool WinPlatform::RevealInFileManager(QStringView path) const {

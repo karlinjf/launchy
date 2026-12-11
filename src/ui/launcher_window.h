@@ -16,6 +16,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QWidget>
+#include <atomic>
 #include <memory>
 #include <optional>
 
@@ -128,13 +129,18 @@ class LauncherWindow : public QWidget {
   void UpdatePreview();
   void SelectRow(int row);
   void ExecuteResult(const SearchResult& res, QStringView action_id);
+  void OnLaunchCompleted(bool ok, const QString& query_str,
+                         const CatalogItem& item, const QString& action_id,
+                         int64_t now);
   void FlashStatus(const QString& text, int duration_ms = 1500);
   void SyncWatchPaths();
   void OnCatalogScanned(QList<CatalogItem> apps, QList<CatalogItem> files,
                         QList<CatalogItem> recent_files,
                         QList<CatalogItem> bookmarks);
 
-  std::unique_ptr<Platform> platform_;
+  std::shared_ptr<Platform> platform_;
+  std::shared_ptr<std::atomic<bool>> alive_ =
+      std::make_shared<std::atomic<bool>>(true);
   AppConfig config_;
   HistoryDb* history_db_;
   SearchEngine engine_;

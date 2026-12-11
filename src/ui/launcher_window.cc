@@ -30,6 +30,7 @@
 #include <QScreen>
 #include <QStyleHints>
 #include <QThread>
+#include <QThreadPool>
 #include <QVBoxLayout>
 #include <QWindow>
 #include <algorithm>
@@ -331,6 +332,7 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
 }
 
 LauncherWindow::~LauncherWindow() {
+  alive_->store(false);
   rescan_debounce_.stop();
   if (tray_) {
     tray_->hide();
@@ -1432,11 +1434,83 @@ void LauncherWindow::ExecuteResult(const SearchResult& res,
     pending_confirm_key_.clear();
   }
 
-  const int64_t now = QDateTime::currentSecsSinceEpoch();
+  const CatalogItem item_copy = item;
+  const QString action_str = action_id.toString();
   const QString query_str = input_->text();
-  const bool ok = platform_->LaunchItem(item, action_id);
+  const int64_t now = QDateTime::currentSecsSinceEpoch();
+
+  const bool is_pure_copy =
+      action_str == QLatin1StringView("copy_target") ||
+      action_str == QLatin1StringView("copy_path") ||
+      action_str == QLatin1StringView("copy_answer") ||
+      action_str == QLatin1StringView("copy_clipboard") ||
+      action_str == QLatin1StringView("copy_emoji") ||
+      action_str == QLatin1StringView("copy_expr") ||
+      (action_str == QLatin1StringView("launch") &&
+       (item_copy.kind == ItemKind::kInstantAnswer ||
+        item_copy.kind == ItemKind::kClipboard ||
+        item_copy.kind == ItemKind::kEmoji));
+  if (is_pure_copy) {
+    if (!platform_->LaunchItem(item_copy, action_str)) {
+      FlashStatus(QStringLiteral("Failed to copy item"));
+      return;
+    }
+    HideLauncher("executed");
+    return;
+  }
+
+  QString dispatch_action = action_str;
+  if (action_str == QLatin1StringView("open_and_copy")) {
+    if (!item_copy.copy_text.isEmpty()) {
+      platform_->CopyToClipboard(item_copy.copy_text);
+    }
+    dispatch_action = QStringLiteral("open_url");
+  }
+
+  // Hide the always-on-top launcher before spawning so any OS security/UAC
+  // prompt (e.g. Windows "Open File - Security Warning" for network shares)
+  // appears cleanly in front rather than behind Launchy.
+  HideLauncher("executed");
+
+  QTimer::singleShot(
+      0, this, [this, query_str, item_copy, dispatch_action, now]() {
+#ifdef Q_OS_WIN
+        std::shared_ptr<Platform> platform = platform_;
+        std::shared_ptr<std::atomic<bool>> alive = alive_;
+        QThreadPool::globalInstance()->start(
+            [this, platform, alive, query_str, item_copy, dispatch_action,
+             now]() {
+              const bool ok = platform->LaunchItem(item_copy, dispatch_action);
+              QMetaObject::invokeMethod(
+                  qApp,
+                  [this, alive, ok, query_str, item_copy, dispatch_action,
+                   now]() {
+                    if (!alive->load()) return;
+                    OnLaunchCompleted(ok, query_str, item_copy, dispatch_action,
+                                      now);
+                  },
+                  Qt::QueuedConnection);
+            });
+#else
+        const bool ok = platform_->LaunchItem(item_copy, dispatch_action);
+        OnLaunchCompleted(ok, query_str, item_copy, dispatch_action, now);
+#endif
+      });
+}
+
+void LauncherWindow::OnLaunchCompleted(bool ok, const QString& query_str,
+                                       const CatalogItem& item,
+                                       const QString& action_id, int64_t now) {
   if (!ok) {
-    FlashStatus(QStringLiteral("Failed to launch item"));
+    std::fprintf(stderr, "[launch] failed for target: %s\n",
+                 qPrintable(item.target));
+    if (isVisible()) {
+      FlashStatus(QStringLiteral("Failed to launch item"));
+    } else if (tray_ && tray_->isVisible()) {
+      tray_->showMessage(QStringLiteral("Launchy"),
+                         QString("Could not launch %1").arg(item.title),
+                         QSystemTrayIcon::Warning, 3000);
+    }
     return;
   }
 
@@ -1455,7 +1529,6 @@ void LauncherWindow::ExecuteResult(const SearchResult& res,
       history_db_->RecordLaunch(query_str, item.id, now);
     }
   }
-  HideLauncher("executed");
 }
 
 }  // namespace launchy

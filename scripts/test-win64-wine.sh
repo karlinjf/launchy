@@ -113,6 +113,33 @@ docker run --rm \
     # ------------------------------------------------------------------
     # 4. GUI daemon boot, SQLite/Config creation, & named-pipe IPC
     # ------------------------------------------------------------------
+    WIN_USER="$(basename "${USER_DIR}")"
+    DOCS_DIR="${USER_DIR}/Documents"
+    PROGRAMS_DIR="${USER_DIR}/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+    mkdir -p "${DOCS_DIR}" "${PROGRAMS_DIR}"
+
+    cat > "${DOCS_DIR}/launchyprobe.bat" <<EOF
+@echo off
+echo LAUNCHED_BAT_OK> "C:\users\\${WIN_USER}\Documents\bat_sentinel.txt"
+EOF
+
+    cat > "${DOCS_DIR}/make_lnk.vbs" <<EOF
+Set sh = CreateObject("WScript.Shell")
+Set sc = sh.CreateShortcut("C:\users\\${WIN_USER}\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\ProbeShortcutApp.lnk")
+sc.TargetPath = "C:\windows\system32\cmd.exe"
+sc.Arguments = "/c echo LAUNCHED_LNK_OK> ""C:\users\\${WIN_USER}\Documents\lnk_sentinel.txt"""
+sc.WorkingDirectory = "C:\users\\${WIN_USER}\Documents"
+sc.Save
+EOF
+    wine64 cscript //Nologo "C:\\users\\${WIN_USER}\\Documents\\make_lnk.vbs"
+    wineserver -w
+    rm -f "${DOCS_DIR}/make_lnk.vbs"
+
+    if [[ ! -f "${PROGRAMS_DIR}/ProbeShortcutApp.lnk" ]]; then
+      echo "[wine-test] FAIL: missing Start Menu shortcut fixture ${PROGRAMS_DIR}/ProbeShortcutApp.lnk" >&2
+      exit 1
+    fi
+
     wine64 "${INSTALL_WIN_EXE}" --hidden >/tmp/daemon.log 2>&1 &
     DAEMON_PID=$!
 
@@ -154,6 +181,90 @@ docker run --rm \
       cat /tmp/toggle2.log >&2 || true
       exit 1
     fi
+
+    # ------------------------------------------------------------------
+    # 4b. End-to-end launch execution (.bat file & Start Menu .lnk)
+    # ------------------------------------------------------------------
+    catalog_ready=0
+    for _ in $(seq 1 20); do
+      if tr -d "\r" </tmp/daemon.log | grep -Fq "[catalog] indexed"; then
+        catalog_ready=1
+        break
+      fi
+      sleep 0.5
+    done
+    if [[ "${catalog_ready}" -ne 1 ]]; then
+      echo "[wine-test] FAIL: catalog did not finish indexing" >&2
+      cat /tmp/daemon.log >&2 || true
+      exit 1
+    fi
+
+    launch_and_verify() {
+      local query="$1"
+      local sentinel_path="$2"
+      local expected_text="$3"
+
+      if ! wine64 "${INSTALL_WIN_EXE}" toggle >/tmp/launch_toggle.log 2>&1; then
+        echo "[wine-test] FAIL: launch toggle failed for ${query}" >&2
+        cat /tmp/launch_toggle.log >&2 || true
+        cat /tmp/daemon.log >&2 || true
+        exit 1
+      fi
+
+      local wid=""
+      for _ in $(seq 1 25); do
+        wid="$(xdotool search --onlyvisible --name "." | tail -n 1 || true)"
+        if [[ -n "${wid}" ]]; then
+          break
+        fi
+        sleep 0.2
+      done
+      if [[ -z "${wid}" ]]; then
+        echo "[wine-test] FAIL: no visible Launchy window found for ${query}" >&2
+        cat /tmp/daemon.log >&2 || true
+        exit 1
+      fi
+
+      xdotool mousemove 640 197 click 1
+      xdotool windowfocus --sync "${wid}" 2>/dev/null || true
+      sleep 0.3
+      xdotool type --delay 40 "${query}"
+      sleep 0.8
+      xdotool key Return
+
+      local launched=0
+      for _ in $(seq 1 12); do
+        if [[ -f "${sentinel_path}" ]]; then
+          local actual_text
+          actual_text="$(tr -d "\r\n" <"${sentinel_path}")"
+          if [[ "${actual_text}" == "${expected_text}" ]]; then
+            launched=1
+            break
+          fi
+        fi
+        sleep 0.5
+      done
+      if [[ "${launched}" -ne 1 ]]; then
+        echo "[wine-test] FAIL: expected ${sentinel_path} == ${expected_text} for query ${query}" >&2
+        cat /tmp/daemon.log >&2 || true
+        exit 1
+      fi
+    }
+
+    launch_and_verify "launchyprobe" "${DOCS_DIR}/bat_sentinel.txt" "LAUNCHED_BAT_OK"
+    launch_and_verify "probeshortcutapp" "${DOCS_DIR}/lnk_sentinel.txt" "LAUNCHED_LNK_OK"
+
+    if ! tr -d "\r" </tmp/daemon.log | grep -Fq "[launcher] hide (executed)"; then
+      echo "[wine-test] FAIL: expected [launcher] hide (executed) in daemon log" >&2
+      cat /tmp/daemon.log >&2 || true
+      exit 1
+    fi
+    if tr -d "\r" </tmp/daemon.log | grep -Fq "[launch] failed"; then
+      echo "[wine-test] FAIL: [launch] failed found in daemon log" >&2
+      cat /tmp/daemon.log >&2 || true
+      exit 1
+    fi
+    echo "[wine-test] PASS: End-to-end launch execution (.bat file & Start Menu .lnk shortcut)"
 
     if ! wine64 "${INSTALL_WIN_EXE}" quit >/tmp/quit.log 2>&1; then
       echo "[wine-test] FAIL: quit command failed" >&2
