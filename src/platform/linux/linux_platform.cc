@@ -77,8 +77,11 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
   QDir dir(dir_path);
   if (!dir.exists()) return;
 
-  const QFileInfoList entries = dir.entryInfoList(
-      QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name);
+  const QDir::Filters filter =
+      spec.dirs_only ? (QDir::Dirs | QDir::NoDotAndDotDot)
+                     : (QDir::AllEntries | QDir::NoDotAndDotDot);
+  const QFileInfoList entries =
+      dir.entryInfoList(filter, QDir::DirsFirst | QDir::Name);
   for (const QFileInfo& info : entries) {
     if (out->size() >= max_items) return;
     const QString name = info.fileName();
@@ -91,7 +94,9 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
     if (!seen_paths->contains(full_path)) {
       bool include = false;
       if (is_dir) {
-        include = spec.include_dirs;
+        include = spec.dirs_only || spec.include_dirs;
+      } else if (spec.dirs_only) {
+        include = false;
       } else if (spec.extensions.isEmpty()) {
         include = true;
       } else {

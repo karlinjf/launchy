@@ -84,6 +84,7 @@ class SettingsDialog : public QDialog {
  private:
   void ApplyTheme(bool dark_mode);
   void AppendDirectoryRow(const CatalogDirectory& dir);
+  void UpdateDirectoryRowExtensionsState(int row, bool dirs_only);
   void PopulateQuicklinksTable(const QList<Quicklink>& links);
   void RefreshFallbackCombo(const QString& preferred_id = QString());
 
@@ -102,6 +103,8 @@ class SettingsDialog : public QDialog {
   NumberStepper* clipboard_limit_stepper_ = nullptr;
   ToggleSwitch* bookmarks_toggle_ = nullptr;
   ToggleSwitch* recent_toggle_ = nullptr;
+  ToggleSwitch* center_horiz_toggle_ = nullptr;
+  ToggleSwitch* center_vert_toggle_ = nullptr;
   QList<ToggleSwitch*> toggles_;
   NumberStepper* max_results_stepper_ = nullptr;
   QLabel* hotkey_status_label_ = nullptr;

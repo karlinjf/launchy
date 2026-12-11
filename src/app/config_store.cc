@@ -72,9 +72,9 @@ ThemeMode ThemeModeFromString(QStringView value) {
 
 QList<CatalogDirectory> DefaultCatalogDirectories() {
   return {
-      {"~/Documents", 2, {}, true},
-      {"~/Downloads", 1, {}, true},
-      {"~/Desktop", 1, {}, true},
+      {"~/Documents", 2, {}, true, false},
+      {"~/Downloads", 1, {}, true, false},
+      {"~/Desktop", 1, {}, true, false},
   };
 }
 
@@ -150,6 +150,21 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
     config.enable_clipboard_history =
         obj.value("enable_clipboard_history").toBool(true);
   }
+  if (obj.contains("always_center_horizontally")) {
+    config.always_center_horizontally =
+        obj.value("always_center_horizontally").toBool(false);
+  }
+  if (obj.contains("always_center_vertically")) {
+    config.always_center_vertically =
+        obj.value("always_center_vertically").toBool(false);
+  }
+  if (obj.contains("window_pos_x") && obj.value("window_pos_x").isDouble() &&
+      obj.contains("window_pos_y") && obj.value("window_pos_y").isDouble()) {
+    const int raw_x = obj.value("window_pos_x").toInt();
+    const int raw_y = obj.value("window_pos_y").toInt();
+    config.window_pos_x = std::clamp(raw_x, -32768, 32768);
+    config.window_pos_y = std::clamp(raw_y, -32768, 32768);
+  }
   if (obj.contains("clipboard_history_limit")) {
     config.clipboard_history_limit =
         std::clamp(obj.value("clipboard_history_limit").toInt(50), 10, 200);
@@ -179,6 +194,10 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
       cd.path = NormalizeCatalogDirectoryPath(d.value("path").toString());
       cd.max_depth = std::clamp(d.value("max_depth").toInt(2), 0, 6);
       cd.include_dirs = d.value("include_dirs").toBool(true);
+      cd.dirs_only = d.value("dirs_only").toBool(false);
+      if (cd.dirs_only) {
+        cd.include_dirs = true;
+      }
       for (const QJsonValue& ext : d.value("extensions").toArray()) {
         QString e = ext.toString().trimmed().toLower();
         if (!e.isEmpty()) cd.extensions.append(e);
@@ -233,6 +252,12 @@ bool ConfigStore::Save(const AppConfig& config) {
   obj.insert("index_recent_files", config.index_recent_files);
   obj.insert("start_on_login", config.start_on_login);
   obj.insert("enable_clipboard_history", config.enable_clipboard_history);
+  obj.insert("always_center_horizontally", config.always_center_horizontally);
+  obj.insert("always_center_vertically", config.always_center_vertically);
+  if (config.window_pos_x.has_value() && config.window_pos_y.has_value()) {
+    obj.insert("window_pos_x", *config.window_pos_x);
+    obj.insert("window_pos_y", *config.window_pos_y);
+  }
   obj.insert("clipboard_history_limit", config.clipboard_history_limit);
   obj.insert("max_visible_results", config.max_visible_results);
   obj.insert("theme", ThemeModeToString(config.theme_mode));
@@ -244,7 +269,8 @@ bool ConfigStore::Save(const AppConfig& config) {
     QJsonObject d;
     d.insert("path", cd.path);
     d.insert("max_depth", cd.max_depth);
-    d.insert("include_dirs", cd.include_dirs);
+    d.insert("include_dirs", cd.dirs_only ? true : cd.include_dirs);
+    d.insert("dirs_only", cd.dirs_only);
     QJsonArray exts;
     for (const QString& e : cd.extensions) {
       exts.append(e);

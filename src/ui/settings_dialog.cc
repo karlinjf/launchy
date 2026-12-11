@@ -2,9 +2,12 @@
 
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
+#include <QBrush>
+#include <QColor>
 #include <QDir>
 #include <QFileDialog>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -206,8 +209,8 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
       base_config_(config),
       portal_dark_hint_(portal_dark_hint) {
   setWindowTitle(QStringLiteral("Launchy Settings"));
-  resize(760, 520);
-  setMinimumSize(680, 460);
+  resize(780, 580);
+  setMinimumSize(680, 500);
 
   auto* root = new QVBoxLayout(this);
   root->setContentsMargins(0, 0, 0, 0);
@@ -269,9 +272,9 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   nav_group_ = new QButtonGroup(this);
   nav_group_->setExclusive(true);
 
-  const QStringList nav_labels = {QStringLiteral("General"),
-                                  QStringLiteral("Catalog"),
-                                  QStringLiteral("Quicklinks")};
+  const QStringList nav_labels = {
+      QStringLiteral("General"), QStringLiteral("Window"),
+      QStringLiteral("Catalog"), QStringLiteral("Quicklinks")};
   for (int i = 0; i < nav_labels.size(); ++i) {
     auto* btn = new QPushButton(nav_labels[i], sidebar);
     btn->setObjectName(QStringLiteral("navButton"));
@@ -312,15 +315,15 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   auto* gen_title = new QLabel(QStringLiteral("General"), general_page);
   gen_title->setObjectName(QStringLiteral("pageTitle"));
   auto* gen_sub = new QLabel(
-      QStringLiteral("Appearance, behavior, global shortcut, and sources"),
+      QStringLiteral("Appearance, startup, global shortcut, and clipboard"),
       general_page);
   gen_sub->setObjectName(QStringLiteral("pageSubtitle"));
   gen_layout->addWidget(gen_title);
   gen_layout->addWidget(gen_sub);
 
-  // Appearance & Behavior Card
+  // Appearance & Startup Card
   gen_layout->addWidget(
-      MakeSectionLabel(QStringLiteral("APPEARANCE & BEHAVIOR"), general_page));
+      MakeSectionLabel(QStringLiteral("APPEARANCE & STARTUP"), general_page));
   auto* behavior_card = new QFrame(general_page);
   behavior_card->setObjectName(QStringLiteral("card"));
   auto* behavior_layout = new QVBoxLayout(behavior_card);
@@ -364,32 +367,6 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
       MakeSettingRow(QStringLiteral("Theme"),
                      QStringLiteral("Follow system appearance or pick a mode"),
                      seg_frame, behavior_card));
-  behavior_layout->addWidget(MakeCardDivider(behavior_card));
-
-  hide_focus_toggle_ = new ToggleSwitch(behavior_card);
-  hide_focus_toggle_->setChecked(config.hide_on_focus_lost);
-  toggles_.append(hide_focus_toggle_);
-  behavior_layout->addWidget(MakeSettingRow(
-      QStringLiteral("Hide on focus lost"),
-      QStringLiteral("Dismiss Launchy when clicking another window"),
-      hide_focus_toggle_, behavior_card));
-  behavior_layout->addWidget(MakeCardDivider(behavior_card));
-
-  preview_toggle_ = new ToggleSwitch(behavior_card);
-  preview_toggle_->setChecked(config.show_preview_pane);
-  toggles_.append(preview_toggle_);
-  behavior_layout->addWidget(MakeSettingRow(
-      QStringLiteral("Split-pane preview"),
-      QStringLiteral("Show item details beside search results (Ctrl+P)"),
-      preview_toggle_, behavior_card));
-  behavior_layout->addWidget(MakeCardDivider(behavior_card));
-
-  max_results_stepper_ = new NumberStepper(3, 12, 1, behavior_card);
-  max_results_stepper_->setValue(config.max_visible_results);
-  behavior_layout->addWidget(
-      MakeSettingRow(QStringLiteral("Visible results"),
-                     QStringLiteral("Maximum rows shown before scrolling"),
-                     max_results_stepper_, behavior_card));
   behavior_layout->addWidget(MakeCardDivider(behavior_card));
 
   autostart_toggle_ = new ToggleSwitch(behavior_card);
@@ -446,34 +423,6 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
 
   gen_layout->addWidget(hotkey_card);
 
-  // Indexed Sources Card
-  gen_layout->addWidget(
-      MakeSectionLabel(QStringLiteral("INDEXED SOURCES"), general_page));
-  auto* sources_card = new QFrame(general_page);
-  sources_card->setObjectName(QStringLiteral("card"));
-  auto* sources_layout = new QVBoxLayout(sources_card);
-  sources_layout->setContentsMargins(0, 0, 0, 0);
-  sources_layout->setSpacing(0);
-
-  bookmarks_toggle_ = new ToggleSwitch(sources_card);
-  bookmarks_toggle_->setChecked(config.index_bookmarks);
-  toggles_.append(bookmarks_toggle_);
-  sources_layout->addWidget(
-      MakeSettingRow(QStringLiteral("Chrome / Chromium bookmarks"),
-                     QStringLiteral("Search saved browser bookmarks directly"),
-                     bookmarks_toggle_, sources_card));
-  sources_layout->addWidget(MakeCardDivider(sources_card));
-
-  recent_toggle_ = new ToggleSwitch(sources_card);
-  recent_toggle_->setChecked(config.index_recent_files);
-  toggles_.append(recent_toggle_);
-  sources_layout->addWidget(MakeSettingRow(
-      QStringLiteral("Recent desktop files"),
-      QStringLiteral("Surface recently opened files on empty search"),
-      recent_toggle_, sources_card));
-
-  gen_layout->addWidget(sources_card);
-
   // Clipboard History Card
   gen_layout->addWidget(
       MakeSectionLabel(QStringLiteral("CLIPBOARD HISTORY"), general_page));
@@ -521,7 +470,114 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   general_scroll->setWidget(general_page);
   pages_->addWidget(general_scroll);
 
-  // --- Page 1: Catalog ---
+  // --- Page 1: Window ---
+  auto* window_scroll = new QScrollArea(pages_);
+  window_scroll->setFrameShape(QFrame::NoFrame);
+  window_scroll->setWidgetResizable(true);
+  window_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+  auto* window_page = new QWidget(window_scroll);
+  window_page->setObjectName(QStringLiteral("pageContent"));
+  auto* win_layout = new QVBoxLayout(window_page);
+  win_layout->setContentsMargins(28, 24, 28, 24);
+  win_layout->setSpacing(14);
+
+  auto* win_title = new QLabel(QStringLiteral("Window"), window_page);
+  win_title->setObjectName(QStringLiteral("pageTitle"));
+  auto* win_sub = new QLabel(
+      QStringLiteral("Launcher behavior, layout, and screen positioning"),
+      window_page);
+  win_sub->setObjectName(QStringLiteral("pageSubtitle"));
+  win_layout->addWidget(win_title);
+  win_layout->addWidget(win_sub);
+
+  // Behavior & Layout Card
+  win_layout->addWidget(
+      MakeSectionLabel(QStringLiteral("BEHAVIOR & LAYOUT"), window_page));
+  auto* win_behavior_card = new QFrame(window_page);
+  win_behavior_card->setObjectName(QStringLiteral("card"));
+  auto* win_behavior_layout = new QVBoxLayout(win_behavior_card);
+  win_behavior_layout->setContentsMargins(0, 0, 0, 0);
+  win_behavior_layout->setSpacing(0);
+
+  hide_focus_toggle_ = new ToggleSwitch(win_behavior_card);
+  hide_focus_toggle_->setChecked(config.hide_on_focus_lost);
+  toggles_.append(hide_focus_toggle_);
+  win_behavior_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Hide on focus lost"),
+      QStringLiteral("Dismiss Launchy when clicking another window"),
+      hide_focus_toggle_, win_behavior_card));
+  win_behavior_layout->addWidget(MakeCardDivider(win_behavior_card));
+
+  preview_toggle_ = new ToggleSwitch(win_behavior_card);
+  preview_toggle_->setChecked(config.show_preview_pane);
+  toggles_.append(preview_toggle_);
+  win_behavior_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Split-pane preview"),
+      QStringLiteral("Show item details beside search results (Ctrl+P)"),
+      preview_toggle_, win_behavior_card));
+  win_behavior_layout->addWidget(MakeCardDivider(win_behavior_card));
+
+  max_results_stepper_ = new NumberStepper(3, 12, 1, win_behavior_card);
+  max_results_stepper_->setValue(config.max_visible_results);
+  win_behavior_layout->addWidget(
+      MakeSettingRow(QStringLiteral("Visible results"),
+                     QStringLiteral("Maximum rows shown before scrolling"),
+                     max_results_stepper_, win_behavior_card));
+
+  win_layout->addWidget(win_behavior_card);
+
+  // Window Position Card
+  win_layout->addWidget(
+      MakeSectionLabel(QStringLiteral("WINDOW POSITION"), window_page));
+  auto* pos_card = new QFrame(window_page);
+  pos_card->setObjectName(QStringLiteral("card"));
+  auto* pos_layout = new QVBoxLayout(pos_card);
+  pos_layout->setContentsMargins(0, 0, 0, 0);
+  pos_layout->setSpacing(0);
+
+  center_horiz_toggle_ = new ToggleSwitch(pos_card);
+  center_horiz_toggle_->setChecked(config.always_center_horizontally);
+  toggles_.append(center_horiz_toggle_);
+  pos_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Always center horizontally"),
+      QStringLiteral(
+          "Center horizontally instead of remembering dragged horizontal position"),
+      center_horiz_toggle_, pos_card));
+  pos_layout->addWidget(MakeCardDivider(pos_card));
+
+  center_vert_toggle_ = new ToggleSwitch(pos_card);
+  center_vert_toggle_->setChecked(config.always_center_vertically);
+  toggles_.append(center_vert_toggle_);
+  pos_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Always center vertically"),
+      QStringLiteral(
+          "Center vertically instead of remembering dragged vertical position"),
+      center_vert_toggle_, pos_card));
+
+  win_layout->addWidget(pos_card);
+
+  const bool is_wayland = QGuiApplication::platformName().contains(
+      QStringLiteral("wayland"), Qt::CaseInsensitive);
+  if (is_wayland) {
+    center_horiz_toggle_->setEnabled(false);
+    center_vert_toggle_->setEnabled(false);
+    auto* wayland_pos_hint = new QLabel(
+        QStringLiteral(
+            "Window position cannot be saved or constrained on Wayland. "
+            "These options apply on Windows and X11."),
+        window_page);
+    wayland_pos_hint->setObjectName(QStringLiteral("hintLabel"));
+    wayland_pos_hint->setWordWrap(true);
+    win_layout->addWidget(wayland_pos_hint);
+  }
+
+  win_layout->addStretch(1);
+
+  window_scroll->setWidget(window_page);
+  pages_->addWidget(window_scroll);
+
+  // --- Page 2: Catalog ---
   auto* catalog_page = new QWidget(pages_);
   catalog_page->setObjectName(QStringLiteral("pageContent"));
   auto* cat_layout = new QVBoxLayout(catalog_page);
@@ -551,6 +607,7 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
 
   auto* dirs_card = new QFrame(catalog_page);
   dirs_card->setObjectName(QStringLiteral("tableCard"));
+  dirs_card->setMinimumHeight(140);
   auto* dirs_card_layout = new QVBoxLayout(dirs_card);
   dirs_card_layout->setContentsMargins(1, 1, 1, 1);
   dirs_card_layout->setSpacing(0);
@@ -563,16 +620,16 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   dirs_table_->verticalHeader()->setDefaultSectionSize(38);
   dirs_table_->setHorizontalHeaderLabels(
       {QStringLiteral("Folder Path"), QStringLiteral("Depth"),
-       QStringLiteral("Extensions"), QStringLiteral("Subfolders")});
+       QStringLiteral("Extensions"), QStringLiteral("Include")});
   dirs_table_->horizontalHeader()->setSectionResizeMode(0,
                                                         QHeaderView::Stretch);
   dirs_table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
-  dirs_table_->setColumnWidth(1, 62);
+  dirs_table_->setColumnWidth(1, 58);
   dirs_table_->horizontalHeader()->setSectionResizeMode(
       2, QHeaderView::Interactive);
-  dirs_table_->setColumnWidth(2, 124);
+  dirs_table_->setColumnWidth(2, 112);
   dirs_table_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
-  dirs_table_->setColumnWidth(3, 92);
+  dirs_table_->setColumnWidth(3, 136);
   dirs_table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft |
                                                        Qt::AlignVCenter);
   if (QTableWidgetItem* h1 = dirs_table_->horizontalHeaderItem(1)) {
@@ -586,8 +643,8 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   }
   if (QTableWidgetItem* h3 = dirs_table_->horizontalHeaderItem(3)) {
     h3->setTextAlignment(Qt::AlignCenter);
-    h3->setToolTip(
-        QStringLiteral("Include subfolders themselves as searchable results"));
+    h3->setToolTip(QStringLiteral(
+        "Choose whether to index files and folders, files only, or folders only"));
   }
   dirs_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
   dirs_table_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -622,6 +679,34 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   cat_btns->addStretch(1);
   cat_layout->addLayout(cat_btns);
 
+  // Additional Sources Card
+  cat_layout->addWidget(
+      MakeSectionLabel(QStringLiteral("ADDITIONAL SOURCES"), catalog_page));
+  auto* sources_card = new QFrame(catalog_page);
+  sources_card->setObjectName(QStringLiteral("card"));
+  auto* sources_layout = new QVBoxLayout(sources_card);
+  sources_layout->setContentsMargins(0, 0, 0, 0);
+  sources_layout->setSpacing(0);
+
+  bookmarks_toggle_ = new ToggleSwitch(sources_card);
+  bookmarks_toggle_->setChecked(config.index_bookmarks);
+  toggles_.append(bookmarks_toggle_);
+  sources_layout->addWidget(
+      MakeSettingRow(QStringLiteral("Chrome / Chromium bookmarks"),
+                     QStringLiteral("Search saved browser bookmarks directly"),
+                     bookmarks_toggle_, sources_card));
+  sources_layout->addWidget(MakeCardDivider(sources_card));
+
+  recent_toggle_ = new ToggleSwitch(sources_card);
+  recent_toggle_->setChecked(config.index_recent_files);
+  toggles_.append(recent_toggle_);
+  sources_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Recent desktop files"),
+      QStringLiteral("Surface recently opened files on empty search"),
+      recent_toggle_, sources_card));
+
+  cat_layout->addWidget(sources_card);
+
   auto* cat_note = new QLabel(
       QStringLiteral("Installed applications (XDG, Flatpak, and Snap .desktop "
                      "entries) are indexed automatically."),
@@ -632,7 +717,7 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
 
   pages_->addWidget(catalog_page);
 
-  // --- Page 2: Quicklinks ---
+  // --- Page 3: Quicklinks ---
   auto* ql_page = new QWidget(pages_);
   ql_page->setObjectName(QStringLiteral("pageContent"));
   auto* ql_layout = new QVBoxLayout(ql_page);
@@ -769,8 +854,8 @@ void SettingsDialog::ApplyTheme(bool dark_mode) {
   if (dirs_table_) {
     for (int r = 0; r < dirs_table_->rowCount(); ++r) {
       if (QWidget* w = dirs_table_->cellWidget(r, 3)) {
-        if (auto* sw = w->findChild<ToggleSwitch*>()) {
-          sw->SetDarkMode(dark_mode);
+        if (auto* combo = w->findChild<QComboBox*>()) {
+          UpdateDirectoryRowExtensionsState(r, combo->currentIndex() == 2);
         }
       }
     }
@@ -804,7 +889,11 @@ void SettingsDialog::ApplyTheme(bool dark_mode) {
   const QString badge_border =
       dark_mode ? "rgba(96, 165, 250, 0.35)" : "rgba(37, 99, 235, 0.28)";
   const QString scrollbar =
-      dark_mode ? "rgba(148, 163, 184, 0.30)" : "rgba(100, 116, 139, 0.28)";
+      dark_mode ? "rgba(148, 163, 184, 0.52)" : "rgba(100, 116, 139, 0.45)";
+  const QString scrollbar_track =
+      dark_mode ? "rgba(148, 163, 184, 0.12)" : "rgba(15, 23, 42, 0.06)";
+  const QString scrollbar_hover =
+      dark_mode ? "rgba(148, 163, 184, 0.78)" : "rgba(71, 85, 105, 0.68)";
 
   const QString css =
       QStringLiteral(R"(
@@ -1004,6 +1093,11 @@ void SettingsDialog::ApplyTheme(bool dark_mode) {
       font-size: 12.5px;
       padding: 5px 26px 5px 10px;
     }
+    QComboBox#tableCombo {
+      padding: 3px 20px 3px 8px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
     QComboBox::drop-down {
       border: none;
       width: 22px;
@@ -1058,23 +1152,31 @@ void SettingsDialog::ApplyTheme(bool dark_mode) {
       padding: 8px 10px;
     }
     QScrollBar:vertical {
-      width: 6px;
-      background: transparent;
+      width: 12px;
+      background: %21;
+      border-radius: 6px;
       margin: 4px 2px;
     }
     QScrollBar::handle:vertical {
       background: %20;
-      border-radius: 3px;
-      min-height: 24px;
+      border-radius: 4px;
+      min-height: 36px;
+      margin: 2px;
     }
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    QScrollBar::handle:vertical:hover {
+      background: %22;
+    }
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+      background: none;
       height: 0px;
     }
   )")
           .arg(bg, sidebar_bg, card_bg, border, text_primary, text_secondary,
                text_muted, nav_active_bg, nav_active_fg, accent, badge_bg,
                badge_border, hover_bg, divider, elevated_bg, accent_hover,
-               danger_fg, danger_bg, sel_bg, scrollbar);
+               danger_fg, danger_bg, sel_bg, scrollbar, scrollbar_track,
+               scrollbar_hover);
 
   setStyleSheet(css);
 }
@@ -1110,25 +1212,53 @@ void SettingsDialog::AppendDirectoryRow(const CatalogDirectory& dir) {
   auto* holder = new QWidget(dirs_table_);
   holder->setStyleSheet(QStringLiteral("background: transparent;"));
   auto* holder_layout = new QHBoxLayout(holder);
-  holder_layout->setContentsMargins(0, 0, 0, 0);
+  holder_layout->setContentsMargins(4, 3, 4, 3);
   holder_layout->setAlignment(Qt::AlignCenter);
 
-  auto* sw = new ToggleSwitch(holder);
-  sw->setChecked(dir.include_dirs);
-  sw->SetDarkMode(current_dark_mode_);
-  connect(sw, &ToggleSwitch::toggled, this, [this, backing](bool /*checked*/) {
-    const int r = backing->row();
-    if (r >= 0) dirs_table_->selectRow(r);
-  });
-  holder_layout->addWidget(sw);
+  auto* combo = new QComboBox(holder);
+  combo->setObjectName(QStringLiteral("tableCombo"));
+  combo->addItem(QStringLiteral("Files & Folders"));
+  combo->addItem(QStringLiteral("Files only"));
+  combo->addItem(QStringLiteral("Folders only"));
+  combo->setCurrentIndex(dir.dirs_only ? 2 : (dir.include_dirs ? 0 : 1));
+  connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          [this, backing](int idx) {
+            const int r = backing->row();
+            if (r >= 0) {
+              dirs_table_->selectRow(r);
+              UpdateDirectoryRowExtensionsState(r, idx == 2);
+            }
+          });
+  holder_layout->addWidget(combo);
   dirs_table_->setCellWidget(row, 3, holder);
+
+  UpdateDirectoryRowExtensionsState(row, dir.dirs_only);
+}
+
+void SettingsDialog::UpdateDirectoryRowExtensionsState(int row,
+                                                       bool dirs_only) {
+  QTableWidgetItem* ext_item = dirs_table_ ? dirs_table_->item(row, 2) : nullptr;
+  if (!ext_item) return;
+
+  if (dirs_only) {
+    ext_item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+    ext_item->setForeground(
+        QBrush(QColor(current_dark_mode_ ? "#64748b" : "#94a3b8")));
+    ext_item->setToolTip(
+        QStringLiteral("Extensions are ignored when indexing folders only"));
+  } else {
+    ext_item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled |
+                       Qt::ItemIsEditable);
+    ext_item->setData(Qt::ForegroundRole, QVariant());
+    ext_item->setToolTip(QString());
+  }
 }
 
 void SettingsDialog::OnAddDirectory() {
   QString dir = QFileDialog::getExistingDirectory(
       this, QStringLiteral("Select Catalog Folder"), QDir::homePath());
   if (dir.isEmpty()) return;
-  AppendDirectoryRow(CatalogDirectory{dir, 2, {}, true});
+  AppendDirectoryRow(CatalogDirectory{dir, 2, {}, true, false});
   const int row = dirs_table_->rowCount() - 1;
   dirs_table_->selectRow(row);
   dirs_table_->scrollToBottom();
@@ -1232,6 +1362,8 @@ AppConfig SettingsDialog::BuildUpdatedConfig() const {
   out.index_bookmarks = bookmarks_toggle_->isChecked();
   out.index_recent_files = recent_toggle_->isChecked();
   out.enable_clipboard_history = clipboard_toggle_->isChecked();
+  out.always_center_horizontally = center_horiz_toggle_->isChecked();
+  out.always_center_vertically = center_vert_toggle_->isChecked();
   out.clipboard_history_limit = clipboard_limit_stepper_->value();
   out.max_visible_results = max_results_stepper_->value();
 
@@ -1251,13 +1383,24 @@ AppConfig SettingsDialog::BuildUpdatedConfig() const {
       QString e = part.trimmed().toLower();
       if (!e.isEmpty()) exts.append(e);
     }
-    bool include_dirs = false;
+    bool include_dirs = true;
+    bool dirs_only = false;
     if (QWidget* w = dirs_table_->cellWidget(r, 3)) {
-      if (auto* sw = w->findChild<ToggleSwitch*>()) {
-        include_dirs = sw->isChecked();
+      if (auto* combo = w->findChild<QComboBox*>()) {
+        const int idx = combo->currentIndex();
+        if (idx == 1) {
+          include_dirs = false;
+          dirs_only = false;
+        } else if (idx == 2) {
+          include_dirs = true;
+          dirs_only = true;
+        } else {
+          include_dirs = true;
+          dirs_only = false;
+        }
       }
     }
-    dirs.append(CatalogDirectory{path, depth, exts, include_dirs});
+    dirs.append(CatalogDirectory{path, depth, exts, include_dirs, dirs_only});
   }
   out.catalog_directories = std::move(dirs);
 

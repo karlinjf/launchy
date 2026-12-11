@@ -291,6 +291,187 @@ EOF
     echo "[wine-test] PASS: GUI daemon boot, ConfigStore/SQLite history.db, & named-pipe IPC (toggle/quit)"
 
     # ------------------------------------------------------------------
+    # 4c. Window drag, position persistence, restore, & center lock
+    # ------------------------------------------------------------------
+    CFG_PATH="$(find "${USER_DIR}/AppData" -name config.json -print -quit)"
+    if [[ -z "${CFG_PATH}" || ! -f "${CFG_PATH}" ]]; then
+      echo "[wine-test] FAIL: config.json not found for positioning test" >&2
+      exit 1
+    fi
+
+    start_and_show_pos() {
+      local log_file="$1"
+      local out_var_wid="$2"
+      wine64 "${INSTALL_WIN_EXE}" --hidden >"${log_file}" 2>&1 &
+      DAEMON_PID=$!
+      local ready=0
+      for _ in $(seq 1 30); do
+        if ! kill -0 "${DAEMON_PID}" 2>/dev/null; then
+          echo "[wine-test] FAIL: daemon exited during positioning test" >&2
+          cat "${log_file}" >&2 || true
+          exit 1
+        fi
+        if wine64 "${INSTALL_WIN_EXE}" toggle >/dev/null 2>&1; then
+          ready=1
+          break
+        fi
+        sleep 0.4
+      done
+      if [[ "${ready}" -ne 1 ]]; then
+        echo "[wine-test] FAIL: daemon IPC did not respond during positioning test" >&2
+        cat "${log_file}" >&2 || true
+        exit 1
+      fi
+      local wid=""
+      for _ in $(seq 1 25); do
+        wid="$(xdotool search --onlyvisible --name "." | tail -n 1 || true)"
+        [[ -n "${wid}" ]] && break
+        sleep 0.2
+      done
+      if [[ -z "${wid}" ]]; then
+        echo "[wine-test] FAIL: visible window not found during positioning test" >&2
+        cat "${log_file}" >&2 || true
+        exit 1
+      fi
+      printf -v "${out_var_wid}" "%s" "${wid}"
+    }
+
+    stop_pos_daemon() {
+      wine64 "${INSTALL_WIN_EXE}" quit >/dev/null 2>&1 || true
+      wait "${DAEMON_PID}" || true
+      wineserver -w
+    }
+
+    start_and_show_pos "/tmp/daemon_pos1.log" "POS_WID1"
+    eval "$(xdotool getwindowgeometry --shell "${POS_WID1}")"
+    if [[ "${X}" -ne 310 || "${Y}" -ne 160 ]]; then
+      echo "[wine-test] FAIL: expected initial pos (310, 160), got (${X}, ${Y})" >&2
+      exit 1
+    fi
+
+    START_X=$((X + 30))
+    START_Y=$((Y + 37))
+    END_X=$((START_X + 150))
+    END_Y=$((START_Y + 180))
+    xdotool mousemove --sync "${START_X}" "${START_Y}"
+    sleep 0.2
+    xdotool mousedown 1
+    sleep 0.15
+    xdotool mousemove --sync $((START_X + 75)) $((START_Y + 90))
+    sleep 0.15
+    xdotool mousemove --sync "${END_X}" "${END_Y}"
+    sleep 0.15
+    xdotool mouseup 1
+    sleep 0.6
+
+    POS_WID_AFTER="$(xdotool search --onlyvisible --name "." | tail -n 1 || true)"
+    if [[ -z "${POS_WID_AFTER}" ]]; then
+      echo "[wine-test] FAIL: window hid on drag click" >&2
+      cat /tmp/daemon_pos1.log >&2 || true
+      exit 1
+    fi
+    eval "$(xdotool getwindowgeometry --shell "${POS_WID_AFTER}")"
+    if [[ "${X}" -ne 460 || "${Y}" -ne 340 ]]; then
+      echo "[wine-test] FAIL: expected dragged pos (460, 340), got (${X}, ${Y})" >&2
+      exit 1
+    fi
+    stop_pos_daemon
+
+    python3 - "${CFG_PATH}" <<\PY
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d.get("window_pos_x") == 460 and d.get("window_pos_y") == 340, d
+PY
+
+    start_and_show_pos "/tmp/daemon_pos2.log" "POS_WID2"
+    eval "$(xdotool getwindowgeometry --shell "${POS_WID2}")"
+    if [[ "${X}" -ne 460 || "${Y}" -ne 340 ]]; then
+      echo "[wine-test] FAIL: expected reopened pos (460, 340), got (${X}, ${Y})" >&2
+      exit 1
+    fi
+    stop_pos_daemon
+
+    python3 - "${CFG_PATH}" <<\PY
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["always_center_horizontally"] = True
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+
+    start_and_show_pos "/tmp/daemon_pos3.log" "POS_WID3"
+    eval "$(xdotool getwindowgeometry --shell "${POS_WID3}")"
+    if [[ "${X}" -ne 310 || "${Y}" -ne 340 ]]; then
+      echo "[wine-test] FAIL: expected horizontal-centered pos (310, 340), got (${X}, ${Y})" >&2
+      exit 1
+    fi
+
+    START_X=$((X + 30))
+    START_Y=$((Y + 37))
+    xdotool mousemove --sync "${START_X}" "${START_Y}"
+    sleep 0.2
+    xdotool mousedown 1
+    sleep 0.15
+    xdotool mousemove --sync $((START_X + 180)) $((START_Y + 90))
+    sleep 0.15
+    xdotool mouseup 1
+    sleep 0.6
+
+    eval "$(xdotool getwindowgeometry --shell "${POS_WID3}")"
+    if [[ "${X}" -ne 310 || "${Y}" -ne 430 ]]; then
+      echo "[wine-test] FAIL: expected horizontal-locked drag pos (310, 430), got (${X}, ${Y})" >&2
+      exit 1
+    fi
+    stop_pos_daemon
+    echo "[wine-test] PASS: Window drag, position persistence, restore, & horizontal center lock"
+
+    # ------------------------------------------------------------------
+    # 4d. Catalog scan modes (Folders only vs Files only vs Both)
+    # ------------------------------------------------------------------
+    PROBE_ROOT="${DOCS_DIR}/CatModeProbe"
+    mkdir -p "${PROBE_ROOT}/FolderAlpha/SubGamma/TooDeep" "${PROBE_ROOT}/FolderBeta" "${PROBE_ROOT}/node_modules/IgnoredSub"
+    echo hi > "${PROBE_ROOT}/top_note.txt"
+    echo hi > "${PROBE_ROOT}/readme.md"
+    echo hi > "${PROBE_ROOT}/FolderAlpha/inner_note.txt"
+    echo hi > "${PROBE_ROOT}/FolderAlpha/SubGamma/too_deep.txt"
+    echo hi > "${PROBE_ROOT}/node_modules/ignored.txt"
+
+    WIN_PROBE_ROOT="C:/users/${WIN_USER}/Documents/CatModeProbe"
+    check_scan_mode() {
+      local label="$1"
+      local inc_dirs="$2"
+      local dirs_only="$3"
+      local exts_json="$4"
+      local expect_token="$5"
+      python3 - "${CFG_PATH}" "${WIN_PROBE_ROOT}" "${inc_dirs}" "${dirs_only}" "${exts_json}" <<\PY
+import json, sys
+p, root, inc_d, d_only, exts = sys.argv[1:]
+d = json.load(open(p, encoding="utf-8"))
+d["catalog_directories"] = [{
+  "path": root,
+  "max_depth": 1,
+  "include_dirs": inc_d == "true",
+  "dirs_only": d_only == "true",
+  "extensions": json.loads(exts),
+}]
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+      local scan_out
+      scan_out="$(wine64 "${INSTALL_WIN_EXE}" --scan-stats 2>/dev/null | tr -d "\r")"
+      wineserver -w
+      if ! grep -Fq "${expect_token}" <<<"${scan_out}"; then
+        echo "[wine-test] FAIL: ${label} expected ${expect_token}, got: ${scan_out}" >&2
+        exit 1
+      fi
+    }
+
+    check_scan_mode "Folders only" "false" "true" "[\"txt\"]" "files=3"
+    check_scan_mode "Files only (.txt)" "false" "false" "[\"txt\"]" "files=2"
+    check_scan_mode "Files only (all)" "false" "false" "[]" "files=3"
+    check_scan_mode "Files & Folders" "true" "false" "[]" "files=6"
+    echo "[wine-test] PASS: Catalog scan modes (Folders only, Files only, Files & Folders)"
+
+    # ------------------------------------------------------------------
     # 5. Silent NSIS uninstall
     # ------------------------------------------------------------------
     wine64 "${UNINSTALL_WIN_EXE}" /S

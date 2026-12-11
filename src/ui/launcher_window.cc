@@ -22,6 +22,7 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QMoveEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -47,6 +48,7 @@
 #include <windows.h>
 #endif
 
+#include "core/window_position.h"
 #include "ui/settings_dialog.h"
 
 namespace launchy {
@@ -59,24 +61,64 @@ constexpr int kFooterHeight = 30;
 
 class DragRegion : public QWidget {
  public:
-  explicit DragRegion(QWidget* window_ref, QWidget* parent = nullptr)
-      : QWidget(parent), window_ref_(window_ref) {
+  explicit DragRegion(LauncherWindow* launcher, QWidget* parent = nullptr)
+      : QWidget(parent), launcher_(launcher) {
     setCursor(Qt::OpenHandCursor);
   }
 
  protected:
   void mousePressEvent(QMouseEvent* event) override {
-    if (event->button() == Qt::LeftButton && window_ref_ &&
-        window_ref_->windowHandle()) {
-      window_ref_->windowHandle()->startSystemMove();
-      event->accept();
-      return;
+    if (event->button() == Qt::LeftButton && launcher_) {
+      const bool is_wayland = QGuiApplication::platformName().contains(
+          QStringLiteral("wayland"), Qt::CaseInsensitive);
+      if (is_wayland) {
+        launcher_->BeginSystemMove();
+        if (launcher_->windowHandle() &&
+            launcher_->windowHandle()->startSystemMove()) {
+          event->accept();
+          return;
+        }
+        launcher_->EndSystemMove();
+      } else {
+        dragging_ = true;
+        drag_offset_ = event->globalPosition().toPoint() -
+                       launcher_->frameGeometry().topLeft();
+        setCursor(Qt::ClosedHandCursor);
+        launcher_->BeginManualDrag();
+        event->accept();
+        return;
+      }
     }
     QWidget::mousePressEvent(event);
   }
 
+  void mouseMoveEvent(QMouseEvent* event) override {
+    if (dragging_ && (event->buttons() & Qt::LeftButton) && launcher_) {
+      launcher_->MoveDuringDrag(event->globalPosition().toPoint() -
+                                drag_offset_);
+      event->accept();
+      return;
+    }
+    QWidget::mouseMoveEvent(event);
+  }
+
+  void mouseReleaseEvent(QMouseEvent* event) override {
+    if (dragging_ && event->button() == Qt::LeftButton) {
+      dragging_ = false;
+      setCursor(Qt::OpenHandCursor);
+      if (launcher_) {
+        launcher_->EndManualDrag();
+      }
+      event->accept();
+      return;
+    }
+    QWidget::mouseReleaseEvent(event);
+  }
+
  private:
-  QWidget* window_ref_;
+  LauncherWindow* launcher_;
+  QPoint drag_offset_;
+  bool dragging_ = false;
 };
 
 QPixmap LoadBrandIconPixmap(int logical_px, qreal dpr) {
@@ -189,13 +231,13 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
   root->setSpacing(0);
 
   // Top bar
-  auto* top_bar = new QWidget(this);
+  auto* top_bar = new DragRegion(this, this);
   top_bar->setFixedHeight(kBarHeight);
   auto* top_layout = new QHBoxLayout(top_bar);
   top_layout->setContentsMargins(16, 12, 16, 12);
   top_layout->setSpacing(10);
 
-  auto* drag_badge = new DragRegion(this, top_bar);
+  auto* drag_badge = new QWidget(top_bar);
   auto* badge_layout = new QHBoxLayout(drag_badge);
   badge_layout->setContentsMargins(0, 0, 0, 0);
   badge_label_ = new QLabel(drag_badge);
@@ -328,12 +370,18 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
     status_label_->setText(portal_status_);
   });
 
+  position_save_timer_.setSingleShot(true);
+  position_save_timer_.setInterval(400);
+  connect(&position_save_timer_, &QTimer::timeout, this,
+          &LauncherWindow::FlushPendingWindowPositionSave);
+
   StartAsyncCatalogScan();
 }
 
 LauncherWindow::~LauncherWindow() {
   alive_->store(false);
   rescan_debounce_.stop();
+  FlushPendingWindowPositionSave();
   if (tray_) {
     tray_->hide();
   }
@@ -814,12 +862,101 @@ void LauncherWindow::OnHotkeyConfigureNotice(const QString& message) {
 }
 
 void LauncherWindow::SetGlobalHotkey(const QString& hotkey) {
+  FlushPendingWindowPositionSave();
   config_.global_hotkey = hotkey;
   AppConfig saved = ConfigStore::LoadOrCreateDefault();
   saved.global_hotkey = hotkey;
   ConfigStore::Save(saved);
   emit GlobalHotkeyUpdated(hotkey);
 }
+
+void LauncherWindow::FlushPendingWindowPositionSave() {
+  position_save_timer_.stop();
+  if (!position_dirty_) return;
+  position_dirty_ = false;
+  ConfigStore::Save(config_);
+}
+
+void LauncherWindow::PositionLauncherWindow() {
+  if (QGuiApplication::platformName().contains(QStringLiteral("wayland"),
+                                               Qt::CaseInsensitive)) {
+    return;
+  }
+
+  QList<QRect> available_screens;
+  for (QScreen* s : QGuiApplication::screens()) {
+    if (s) available_screens.append(s->availableGeometry());
+  }
+  QScreen* cursor_screen = QGuiApplication::screenAt(QCursor::pos());
+  if (!cursor_screen) cursor_screen = QGuiApplication::primaryScreen();
+  const QRect cursor_rect =
+      cursor_screen ? cursor_screen->availableGeometry() : QRect();
+
+  const QPoint target = ComputeLauncherPosition(
+      size(), available_screens, cursor_rect, config_.window_pos_x,
+      config_.window_pos_y, config_.always_center_horizontally,
+      config_.always_center_vertically);
+
+  programmatic_move_ = true;
+  last_programmatic_pos_ = target;
+  move(target);
+  programmatic_move_ = false;
+}
+
+void LauncherWindow::moveEvent(QMoveEvent* ev) {
+  QWidget::moveEvent(ev);
+  if (programmatic_move_ || !isVisible() ||
+      QGuiApplication::platformName().contains(QStringLiteral("wayland"),
+                                               Qt::CaseInsensitive)) {
+    return;
+  }
+  const QPoint current = pos();
+  if (last_programmatic_pos_.has_value() && current == *last_programmatic_pos_) {
+    return;
+  }
+  last_programmatic_pos_.reset();
+  if (config_.window_pos_x != current.x() ||
+      config_.window_pos_y != current.y()) {
+    config_.window_pos_x = current.x();
+    config_.window_pos_y = current.y();
+    position_dirty_ = true;
+    position_save_timer_.start();
+  }
+}
+
+void LauncherWindow::BeginManualDrag() { dragging_ = true; }
+
+void LauncherWindow::MoveDuringDrag(const QPoint& desired_pos) {
+  QList<QRect> available_screens;
+  for (QScreen* s : QGuiApplication::screens()) {
+    if (s) available_screens.append(s->availableGeometry());
+  }
+  QScreen* cursor_screen = QGuiApplication::screenAt(QCursor::pos());
+  if (!cursor_screen) cursor_screen = QGuiApplication::primaryScreen();
+  const QRect cursor_rect =
+      cursor_screen ? cursor_screen->availableGeometry() : QRect();
+
+  const QPoint target = ComputeLauncherPosition(
+      QSize(kBarWidth, kBarHeight), available_screens, cursor_rect,
+      desired_pos.x(), desired_pos.y(), config_.always_center_horizontally,
+      config_.always_center_vertically);
+  move(target);
+}
+
+void LauncherWindow::EndManualDrag() {
+  dragging_ = false;
+  FlushPendingWindowPositionSave();
+  if (isVisible() && !settings_open_) {
+    input_->setFocus(Qt::ActiveWindowFocusReason);
+  }
+}
+
+void LauncherWindow::BeginSystemMove() {
+  system_move_active_ = true;
+  system_move_timer_.start();
+}
+
+void LauncherWindow::EndSystemMove() { system_move_active_ = false; }
 
 void LauncherWindow::FlashStatus(const QString& text, int duration_ms) {
   status_label_->setText(text);
@@ -847,6 +984,7 @@ void LauncherWindow::paintEvent(QPaintEvent* /*ev*/) {
 bool LauncherWindow::event(QEvent* ev) {
   if (ev->type() == QEvent::WindowActivate) {
     has_received_focus_ = true;
+    system_move_active_ = false;
     if (open_timer_active_) {
       std::fprintf(stderr, "[focus] WindowActivate after %.1fms\n",
                    open_timer_.nsecsElapsed() / 1e6);
@@ -856,6 +994,16 @@ bool LauncherWindow::event(QEvent* ev) {
     }
   } else if (ev->type() == QEvent::WindowDeactivate && isVisible() &&
              !settings_open_) {
+    if (dragging_) {
+      return QWidget::event(ev);
+    }
+    if (system_move_active_) {
+      if (system_move_timer_.elapsed() < 1000) {
+        std::fprintf(stderr, "[launcher] ignore deactivate during system move\n");
+        return QWidget::event(ev);
+      }
+      system_move_active_ = false;
+    }
     const double elapsed_ms =
         open_timer_active_ ? (open_timer_.nsecsElapsed() / 1e6) : 1000.0;
     if (config_.hide_on_focus_lost &&
@@ -896,17 +1044,7 @@ void LauncherWindow::ShowLauncher(const QString& source,
   UpdateLayoutGeometry();
 
   std::fprintf(stderr, "[launcher] show via %s\n", qPrintable(source));
-#ifdef Q_OS_WIN
-  QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
-  if (!screen) screen = QGuiApplication::primaryScreen();
-  if (screen) {
-    const QRect avail = screen->availableGeometry();
-    const int x = avail.x() + (avail.width() - width()) / 2;
-    const int y =
-        avail.y() + std::max(40, static_cast<int>(avail.height() * 0.20));
-    move(x, y);
-  }
-#endif
+  PositionLauncherWindow();
   show();
   raise();
 #ifdef Q_OS_WIN
@@ -935,8 +1073,11 @@ void LauncherWindow::HideLauncher(const QString& reason) {
   if (settings_open_ || !isVisible()) return;
   std::fprintf(stderr, "[launcher] hide (%s)\n", qPrintable(reason));
   hide();
+  FlushPendingWindowPositionSave();
   open_timer_active_ = false;
   has_received_focus_ = false;
+  dragging_ = false;
+  system_move_active_ = false;
   pending_confirm_key_.clear();
   chained_item_.reset();
   show_recent_on_empty_ = false;
@@ -1083,6 +1224,7 @@ void LauncherWindow::SelectRow(int row) {
 }
 
 void LauncherWindow::OnTextChanged(const QString& /*text*/) {
+  system_move_active_ = false;
   show_recent_on_empty_ = false;
   RefreshSearch();
 }
@@ -1217,6 +1359,7 @@ void LauncherWindow::OnSettingsRequested() {
           .arg(engine_.RecentFileCount())
           .arg(engine_.BookmarkCount());
 
+  FlushPendingWindowPositionSave();
   SettingsDialog dlg(config_, summary, portal_status_, portal_dark_hint_, this);
   connect(&dlg, &SettingsDialog::ConfigureHotkeyRequested, this,
           &LauncherWindow::ConfigureHotkeyRequested);
@@ -1252,6 +1395,9 @@ void LauncherWindow::OnSettingsRequested() {
     ApplyTheme();
     UpdateTrayThemeChecks();
     UpdateLayoutGeometry();
+    if (isVisible()) {
+      PositionLauncherWindow();
+    }
     update();
     SyncWatchPaths();
     StartAsyncCatalogScan();

@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QMoveEvent>
 #include <QPointer>
 #include <QSystemTrayIcon>
 #include <QThread>
@@ -71,6 +72,11 @@ class LauncherWindow : public QWidget {
   void HideLauncher(const QString& reason);
   void ToggleLauncher(const QString& source, const QString& activation_token);
   void StartAsyncCatalogScan();
+  void BeginManualDrag();
+  void MoveDuringDrag(const QPoint& desired_pos);
+  void EndManualDrag();
+  void BeginSystemMove();
+  void EndSystemMove();
 
  public slots:
   void SetPortalStatus(const QString& status);
@@ -86,6 +92,7 @@ class LauncherWindow : public QWidget {
 
  protected:
   bool event(QEvent* ev) override;
+  void moveEvent(QMoveEvent* ev) override;
   void paintEvent(QPaintEvent* ev) override;
 
  private slots:
@@ -133,6 +140,8 @@ class LauncherWindow : public QWidget {
                          const CatalogItem& item, const QString& action_id,
                          int64_t now);
   void FlashStatus(const QString& text, int duration_ms = 1500);
+  void PositionLauncherWindow();
+  void FlushPendingWindowPositionSave();
   void SyncWatchPaths();
   void OnCatalogScanned(QList<CatalogItem> apps, QList<CatalogItem> files,
                         QList<CatalogItem> recent_files,
@@ -168,6 +177,7 @@ class LauncherWindow : public QWidget {
   QFileSystemWatcher watcher_;
   QTimer rescan_debounce_;
   QTimer status_flash_timer_;
+  QTimer position_save_timer_;
   QPointer<QThread> scan_thread_;
 
   std::optional<CatalogItem> chained_item_;
@@ -176,6 +186,11 @@ class LauncherWindow : public QWidget {
   QString pending_confirm_key_;
   ThemePalette palette_;
   std::optional<bool> portal_dark_hint_;
+  std::optional<QPoint> last_programmatic_pos_;
+  bool programmatic_move_ = false;
+  bool position_dirty_ = false;
+  bool dragging_ = false;
+  bool system_move_active_ = false;
   bool show_recent_on_empty_ = false;
   bool dark_mode_ = true;
   bool scan_in_progress_ = false;
@@ -183,6 +198,7 @@ class LauncherWindow : public QWidget {
   bool settings_open_ = false;
 
   QElapsedTimer open_timer_;
+  QElapsedTimer system_move_timer_;
   bool open_timer_active_ = false;
   bool painted_since_show_ = false;
   bool has_received_focus_ = false;

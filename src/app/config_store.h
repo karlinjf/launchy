@@ -4,6 +4,7 @@
 #include <QList>
 #include <QString>
 #include <QStringView>
+#include <optional>
 
 #include "core/catalog_item.h"
 #include "core/quicklinks.h"
@@ -28,6 +29,10 @@ struct AppConfig {
   bool index_recent_files = true;
   bool start_on_login = true;
   bool enable_clipboard_history = true;
+  bool always_center_horizontally = false;
+  bool always_center_vertically = false;
+  std::optional<int> window_pos_x;
+  std::optional<int> window_pos_y;
   int clipboard_history_limit = 50;
   int max_visible_results = 7;
   ThemeMode theme_mode = ThemeMode::kSystem;

@@ -26,6 +26,7 @@ add_library(launchy_core STATIC
   src/core/quicklinks.cc
   src/core/search_engine.cc
   src/core/time_date.cc
+  src/core/window_position.cc
   src/platform/linux/desktop_entry_parser.cc
   src/platform/linux/recent_files_parser.cc
 )
@@ -129,6 +130,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     tests/result_model_test.cc
     tests/search_engine_test.cc
     tests/time_date_test.cc
+    tests/window_position_test.cc
   )
   target_include_directories(launchy_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(launchy_core_tests
@@ -145,6 +147,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     src/app/history_db.cc
     tests/integration_test_main.cc
     tests/autostart_test.cc
+    tests/catalog_scan_test.cc
     tests/config_store_test.cc
     tests/history_db_test.cc
     tests/ipc_server_test.cc

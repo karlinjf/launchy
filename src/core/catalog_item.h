@@ -52,6 +52,7 @@ struct CatalogDirectory {
   int max_depth = 2;
   QStringList extensions;
   bool include_dirs = true;
+  bool dirs_only = false;
 };
 
 struct UsageStats {
