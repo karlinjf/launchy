@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "3.0.0"
+  !define APP_VERSION "3.0.1"
 !endif
 
 Name "Launchy"

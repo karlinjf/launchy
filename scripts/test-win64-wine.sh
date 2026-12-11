@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE_NAME="launchy-win64-wine-tester"
-SETUP_EXE="${ROOT_DIR}/build-win64/launchy-3.0.0-win64-setup.exe"
+SETUP_EXE="${ROOT_DIR}/build-win64/launchy-3.0.1-win64-setup.exe"
 
 if [[ ! -f "${SETUP_EXE}" ]]; then
   echo "[wine-test] Missing ${SETUP_EXE}. Run ./scripts/build-win64.sh first." >&2
@@ -44,7 +44,7 @@ docker run --rm \
     # ------------------------------------------------------------------
     # 1. Silent NSIS install
     # ------------------------------------------------------------------
-    wine64 /artifacts/launchy-3.0.0-win64-setup.exe /S
+    wine64 /artifacts/launchy-3.0.1-win64-setup.exe /S
     wineserver -w
 
     USER_DIR="$(find "${WINEPREFIX}/drive_c/users" -mindepth 1 -maxdepth 1 -type d ! -name Public | head -n 1)"
@@ -77,7 +77,7 @@ docker run --rm \
     tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "DisplayName"
     tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "Launchy"
     tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "DisplayVersion"
-    tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "3.0.0"
+    tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "3.0.1"
 
     wine64 reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v Launchy >/tmp/reg_run.txt 2>&1
     tr -d "\r" </tmp/reg_run.txt | grep -Fq "launchy.exe"
