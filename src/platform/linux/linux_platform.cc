@@ -266,6 +266,19 @@ bool LinuxPlatform::LaunchItem(const CatalogItem& item,
   if (action_id == QLatin1StringView("move_to_trash")) {
     return MoveToTrash(item.target);
   }
+  if (action_id == QLatin1StringView("new_window") ||
+      action_id.startsWith(QLatin1StringView("desktop_action:"))) {
+    for (const ItemAction& act : item.actions) {
+      if (act.id == action_id && !act.exec_argv.isEmpty()) {
+        const QString workdir =
+            item.working_dir.isEmpty() ? QDir::homePath() : item.working_dir;
+        qint64 pid = 0;
+        return QProcess::startDetached(act.exec_argv.first(),
+                                       act.exec_argv.mid(1), workdir, &pid);
+      }
+    }
+    return false;
+  }
   if (action_id == QLatin1StringView("open_file") ||
       item.kind == ItemKind::kFile || item.kind == ItemKind::kDirectory) {
     return QDesktopServices::openUrl(QUrl::fromLocalFile(item.target));

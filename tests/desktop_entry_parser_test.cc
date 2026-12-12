@@ -32,6 +32,19 @@ Exec=/usr/bin/firefox --new-window
   EXPECT_EQ(item->subtitle, "Browse the World Wide Web");
   EXPECT_EQ(item->icon_name, "firefox");
   EXPECT_EQ(item->exec_argv, (QStringList{"/usr/bin/firefox", "--new-tab"}));
+
+  bool found_new_window = false;
+  for (const ItemAction& act : item->actions) {
+    if (act.id == "new_window") {
+      found_new_window = true;
+      EXPECT_EQ(act.shortcut_hint, "Ctrl+Enter");
+      EXPECT_EQ(act.exec_argv,
+                (QStringList{"/usr/bin/firefox", "--new-window"}));
+    } else if (act.id == "reveal_desktop") {
+      EXPECT_TRUE(act.shortcut_hint.isEmpty());
+    }
+  }
+  EXPECT_TRUE(found_new_window);
 }
 
 TEST(DesktopEntryParserTest, RespectsNoDisplayAndOnlyShowInAndTryExec) {
@@ -160,6 +173,78 @@ TEST(DesktopEntryParserTest, RejectsOversizedDesktopEntryFile) {
   EXPECT_FALSE(
       ParseDesktopEntryFile(big_path, u"oversized.desktop", u"GNOME", nullptr)
           .has_value());
+}
+
+TEST(DesktopEntryParserTest,
+     ParsesDesktopActionsNewWindowChromeFallbackAndDesktopFilters) {
+  const QString chrome = QStringLiteral(R"(
+[Desktop Entry]
+Type=Application
+Name=Google Chrome
+Exec=/usr/bin/google-chrome-stable %U
+Actions=new-window;new-private-window;kde-only;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/google-chrome-stable
+
+[Desktop Action new-private-window]
+Name=New Incognito Window
+Exec=/usr/bin/google-chrome-stable --incognito
+
+[Desktop Action kde-only]
+Name=KDE Action
+Exec=/usr/bin/google-chrome-stable --kde
+OnlyShowIn=KDE;
+)");
+
+  auto chrome_item = ParseDesktopEntryContent(
+      chrome, u"/usr/share/applications/google-chrome.desktop",
+      u"google-chrome.desktop", u"ubuntu:GNOME", nullptr);
+  ASSERT_TRUE(chrome_item.has_value());
+  ASSERT_EQ(chrome_item->actions.size(), 5);
+  EXPECT_EQ(chrome_item->actions[0].id, "launch");
+  EXPECT_EQ(chrome_item->actions[1].id, "new_window");
+  EXPECT_EQ(chrome_item->actions[1].shortcut_hint, "Ctrl+Enter");
+  EXPECT_EQ(chrome_item->actions[1].exec_argv,
+            (QStringList{"/usr/bin/google-chrome-stable", "--new-window"}));
+  EXPECT_EQ(chrome_item->actions[2].id, "desktop_action:new-private-window");
+  EXPECT_EQ(chrome_item->actions[2].exec_argv,
+            (QStringList{"/usr/bin/google-chrome-stable", "--incognito"}));
+  EXPECT_EQ(chrome_item->actions[3].id, "reveal_desktop");
+  EXPECT_TRUE(chrome_item->actions[3].shortcut_hint.isEmpty());
+
+  const QString vscode = QStringLiteral(R"(
+[Desktop Entry]
+Type=Application
+Name=Visual Studio Code
+Exec=/usr/share/code/code %F
+Actions=new-empty-window;
+
+[Desktop Action new-empty-window]
+Name=New Empty Window
+Exec=/usr/share/code/code --new-window %F
+)");
+  auto code_item =
+      ParseDesktopEntryContent(vscode, u"/usr/share/applications/code.desktop",
+                               u"code.desktop", u"GNOME", nullptr);
+  ASSERT_TRUE(code_item.has_value());
+  EXPECT_EQ(code_item->actions[1].id, "new_window");
+  EXPECT_EQ(code_item->actions[1].exec_argv,
+            (QStringList{"/usr/share/code/code", "--new-window"}));
+
+  const QString simple = QStringLiteral(R"(
+[Desktop Entry]
+Type=Application
+Name=Simple Tool
+Exec=/usr/bin/simple
+)");
+  auto simple_item = ParseDesktopEntryContent(
+      simple, u"/tmp/simple.desktop", u"simple.desktop", u"GNOME", nullptr);
+  ASSERT_TRUE(simple_item.has_value());
+  ASSERT_EQ(simple_item->actions.size(), 3);
+  EXPECT_EQ(simple_item->actions[1].id, "reveal_desktop");
+  EXPECT_EQ(simple_item->actions[1].shortcut_hint, "Ctrl+Enter");
 }
 
 }  // namespace

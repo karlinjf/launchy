@@ -124,13 +124,59 @@ QStringList ParseExecArgv(QStringView exec_line) {
   return argv;
 }
 
+bool IsVisibleForDesktop(QStringView only_show_in, QStringView not_show_in,
+                         const QStringList& desktops) {
+  if (desktops.isEmpty()) {
+    return true;
+  }
+  if (!only_show_in.isEmpty()) {
+    if (!ContainsDesktop(only_show_in.toString().split(u';', Qt::SkipEmptyParts),
+                         desktops)) {
+      return false;
+    }
+  }
+  if (!not_show_in.isEmpty()) {
+    if (ContainsDesktop(not_show_in.toString().split(u';', Qt::SkipEmptyParts),
+                        desktops)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool IsNewWindowAction(QStringView id, QStringView name) {
+  QString norm_id = id.trimmed().toString().toLower();
+  norm_id.remove(u'-');
+  norm_id.remove(u'_');
+  norm_id.remove(u' ');
+  if (norm_id == QLatin1StringView("newwindow") ||
+      norm_id == QLatin1StringView("newemptywindow") ||
+      norm_id == QLatin1StringView("opennewwindow")) {
+    return true;
+  }
+  const QString lower_name = name.trimmed().toString().toLower();
+  return lower_name == QLatin1StringView("new window") ||
+         lower_name == QLatin1StringView("open a new window") ||
+         lower_name == QLatin1StringView("new empty window");
+}
+
+struct DesktopActionDraft {
+  QString id;
+  QString name;
+  QString exec_line;
+  QString only_show_in;
+  QString not_show_in;
+};
+
 }  // namespace
 
 std::optional<CatalogItem> ParseDesktopEntryContent(
     QStringView content, QStringView file_path, QStringView desktop_id,
     QStringView current_desktop,
     const std::function<bool(QStringView)>& executable_exists) {
-  bool in_desktop_entry = false;
+  enum class Section { kNone, kDesktopEntry, kDesktopAction, kOther };
+  Section section = Section::kNone;
+
   QString type;
   QString name;
   QString generic_name;
@@ -143,9 +189,13 @@ std::optional<CatalogItem> ParseDesktopEntryContent(
   QString keywords;
   QString only_show_in;
   QString not_show_in;
+  QString actions_list;
   bool no_display = false;
   bool hidden = false;
   bool terminal = false;
+
+  QList<DesktopActionDraft> action_drafts;
+  qsizetype current_action_idx = -1;
 
   qsizetype pos = 0;
   while (pos < content.size()) {
@@ -160,16 +210,38 @@ std::optional<CatalogItem> ParseDesktopEntryContent(
       continue;
     }
     if (line.startsWith(u'[') && line.endsWith(u']')) {
-      if (line == "[Desktop Entry]") {
-        in_desktop_entry = true;
-        continue;
-      }
-      if (in_desktop_entry) {
-        break;
+      if (line == QLatin1StringView("[Desktop Entry]")) {
+        section = Section::kDesktopEntry;
+        current_action_idx = -1;
+      } else if (line.startsWith(QLatin1StringView("[Desktop Action ")) &&
+                 line.size() > 17) {
+        const QString action_id =
+            line.mid(16, line.size() - 17).trimmed();
+        if (!action_id.isEmpty()) {
+          section = Section::kDesktopAction;
+          current_action_idx = -1;
+          for (qsizetype i = 0; i < action_drafts.size(); ++i) {
+            if (action_drafts[i].id == action_id) {
+              current_action_idx = i;
+              break;
+            }
+          }
+          if (current_action_idx < 0) {
+            action_drafts.append(DesktopActionDraft{action_id, {}, {}, {}, {}});
+            current_action_idx = action_drafts.size() - 1;
+          }
+        } else {
+          section = Section::kOther;
+          current_action_idx = -1;
+        }
+      } else {
+        section = Section::kOther;
+        current_action_idx = -1;
       }
       continue;
     }
-    if (!in_desktop_entry) {
+    if (section != Section::kDesktopEntry &&
+        section != Section::kDesktopAction) {
       continue;
     }
 
@@ -179,6 +251,20 @@ std::optional<CatalogItem> ParseDesktopEntryContent(
     }
     QString key = line.left(eq).trimmed();
     QString val = line.mid(eq + 1).trimmed();
+
+    if (section == Section::kDesktopAction && current_action_idx >= 0) {
+      DesktopActionDraft& draft = action_drafts[current_action_idx];
+      if (key == "Name") {
+        draft.name = std::move(val);
+      } else if (key == "Exec") {
+        draft.exec_line = std::move(val);
+      } else if (key == "OnlyShowIn") {
+        draft.only_show_in = std::move(val);
+      } else if (key == "NotShowIn") {
+        draft.not_show_in = std::move(val);
+      }
+      continue;
+    }
 
     if (key == "Type") {
       type = std::move(val);
@@ -204,6 +290,8 @@ std::optional<CatalogItem> ParseDesktopEntryContent(
       only_show_in = std::move(val);
     } else if (key == "NotShowIn") {
       not_show_in = std::move(val);
+    } else if (key == "Actions") {
+      actions_list = std::move(val);
     } else if (key == "NoDisplay") {
       no_display = (val.compare("true", Qt::CaseInsensitive) == 0);
     } else if (key == "Hidden") {
@@ -223,17 +311,8 @@ std::optional<CatalogItem> ParseDesktopEntryContent(
        current_desktop.toString().split(u':', Qt::SkipEmptyParts)) {
     desktops.append(part.trimmed().toLower());
   }
-  if (!only_show_in.isEmpty() && !desktops.isEmpty()) {
-    if (!ContainsDesktop(only_show_in.split(u';', Qt::SkipEmptyParts),
-                         desktops)) {
-      return std::nullopt;
-    }
-  }
-  if (!not_show_in.isEmpty() && !desktops.isEmpty()) {
-    if (ContainsDesktop(not_show_in.split(u';', Qt::SkipEmptyParts),
-                        desktops)) {
-      return std::nullopt;
-    }
+  if (!IsVisibleForDesktop(only_show_in, not_show_in, desktops)) {
+    return std::nullopt;
   }
 
   if (!try_exec.isEmpty() && executable_exists &&
@@ -299,10 +378,75 @@ std::optional<CatalogItem> ParseDesktopEntryContent(
   item.supports_tab_chain = true;
   item.tab_placeholder = "Arguments for " + item.title + "...";
   item.actions = {
-      {"launch", "Launch Application", "Enter", false},
-      {"reveal_desktop", "Reveal .desktop File", "Ctrl+Enter", false},
-      {"copy_path", "Copy .desktop Path", "Ctrl+C", false},
+      {"launch", "Launch Application", "Enter", false, {}},
   };
+
+  QStringList ordered_action_ids;
+  if (!actions_list.isEmpty()) {
+    for (const QString& raw_id :
+         actions_list.split(u';', Qt::SkipEmptyParts)) {
+      const QString trimmed_id = raw_id.trimmed();
+      if (!trimmed_id.isEmpty() && !ordered_action_ids.contains(trimmed_id)) {
+        ordered_action_ids.append(trimmed_id);
+      }
+    }
+  } else {
+    for (const DesktopActionDraft& draft : action_drafts) {
+      ordered_action_ids.append(draft.id);
+    }
+  }
+
+  bool has_new_window = false;
+  int extra_action_count = 0;
+  constexpr int kMaxDesktopActions = 6;
+  for (const QString& want_id : ordered_action_ids) {
+    if (extra_action_count >= kMaxDesktopActions) break;
+    const DesktopActionDraft* draft = nullptr;
+    for (const DesktopActionDraft& candidate : action_drafts) {
+      if (candidate.id == want_id) {
+        draft = &candidate;
+        break;
+      }
+    }
+    if (!draft || draft->name.isEmpty() || draft->exec_line.isEmpty()) {
+      continue;
+    }
+    if (!IsVisibleForDesktop(draft->only_show_in, draft->not_show_in,
+                             desktops)) {
+      continue;
+    }
+    QStringList act_argv = ParseExecArgv(draft->exec_line);
+    if (act_argv.isEmpty()) {
+      continue;
+    }
+
+    if (!has_new_window && IsNewWindowAction(draft->id, draft->name)) {
+      if (act_argv == item.exec_argv) {
+        const QString bin_name =
+            QFileInfo(act_argv.first()).fileName().toLower();
+        if ((bin_name.contains(QLatin1StringView("chrome")) ||
+             bin_name.contains(QLatin1StringView("chromium")) ||
+             bin_name.contains(QLatin1StringView("brave"))) &&
+            !act_argv.contains(QStringLiteral("--new-window"))) {
+          act_argv.append(QStringLiteral("--new-window"));
+        }
+      }
+      item.actions.append(ItemAction{QStringLiteral("new_window"), draft->name,
+                                     QStringLiteral("Ctrl+Enter"), false,
+                                     std::move(act_argv)});
+      has_new_window = true;
+    } else {
+      item.actions.append(ItemAction{"desktop_action:" + draft->id, draft->name,
+                                     QString(), false, std::move(act_argv)});
+    }
+    ++extra_action_count;
+  }
+
+  item.actions.append({"reveal_desktop", "Reveal .desktop File",
+                       has_new_window ? QString()
+                                      : QStringLiteral("Ctrl+Enter"),
+                       false, {}});
+  item.actions.append({"copy_path", "Copy .desktop Path", "Ctrl+C", false, {}});
   return item;
 }
 

@@ -28,6 +28,7 @@ struct ItemAction {
   QString label;
   QString shortcut_hint;
   bool is_destructive = false;
+  QStringList exec_argv = {};
 };
 
 struct CatalogItem {

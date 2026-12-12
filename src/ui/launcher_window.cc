@@ -1199,6 +1199,12 @@ void LauncherWindow::UpdateFooterHints() {
       break;
     case ItemKind::kApplication:
       hints << "↵ Open";
+      for (const ItemAction& act : res->item.actions) {
+        if (act.id == QLatin1StringView("new_window")) {
+          hints << "Ctrl+↵ New Window";
+          break;
+        }
+      }
       if (res->item.supports_tab_chain) hints << "Tab Args";
       hints << "Ctrl+K Actions";
       break;
@@ -1329,6 +1335,12 @@ void LauncherWindow::OnCtrlEnterPressed() {
   const SearchResult* res = model_->ResultAt(row);
   if (!res) return;
 
+  for (const ItemAction& act : res->item.actions) {
+    if (act.id == "new_window") {
+      ExecuteResult(*res, act.id);
+      return;
+    }
+  }
   for (const ItemAction& act : res->item.actions) {
     if (act.id == "reveal_file" || act.id == "reveal_desktop") {
       ExecuteResult(*res, act.id);
@@ -1665,6 +1677,8 @@ void LauncherWindow::OnLaunchCompleted(bool ok, const QString& query_str,
   }
 
   if (action_id == QLatin1StringView("launch") ||
+      action_id == QLatin1StringView("new_window") ||
+      action_id.startsWith(QLatin1StringView("desktop_action:")) ||
       action_id == QLatin1StringView("open_url") ||
       action_id == QLatin1StringView("open_file")) {
     engine_.RecordLaunch(query_str, item, now);
