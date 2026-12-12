@@ -225,7 +225,7 @@ EOF
         exit 1
       fi
 
-      xdotool mousemove 640 197 click 1
+      xdotool mousemove 340 197 click 1
       xdotool windowfocus --sync "${wid}" 2>/dev/null || true
       sleep 0.3
       xdotool type --delay 40 "${query}"

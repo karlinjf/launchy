@@ -184,6 +184,7 @@ class LauncherWindow : public QWidget {
   QList<SearchResult> cached_search_results_;
   QString portal_status_;
   QString pending_confirm_key_;
+  QString last_query_text_;
   ThemePalette palette_;
   std::optional<bool> portal_dark_hint_;
   std::optional<QPoint> last_programmatic_pos_;
@@ -191,6 +192,8 @@ class LauncherWindow : public QWidget {
   bool position_dirty_ = false;
   bool dragging_ = false;
   bool system_move_active_ = false;
+  bool suppress_remember_on_next_hide_ = false;
+  bool pending_select_all_on_activate_ = false;
   bool show_recent_on_empty_ = false;
   bool dark_mode_ = true;
   bool scan_in_progress_ = false;

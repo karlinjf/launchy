@@ -893,9 +893,9 @@ void LauncherWindow::PositionLauncherWindow() {
       cursor_screen ? cursor_screen->availableGeometry() : QRect();
 
   const QPoint target = ComputeLauncherPosition(
-      size(), available_screens, cursor_rect, config_.window_pos_x,
-      config_.window_pos_y, config_.always_center_horizontally,
-      config_.always_center_vertically);
+      QSize(kBarWidth, kBarHeight), available_screens, cursor_rect,
+      config_.window_pos_x, config_.window_pos_y,
+      config_.always_center_horizontally, config_.always_center_vertically);
 
   programmatic_move_ = true;
   last_programmatic_pos_ = target;
@@ -991,6 +991,10 @@ bool LauncherWindow::event(QEvent* ev) {
     }
     if (!settings_open_) {
       input_->setFocus(Qt::ActiveWindowFocusReason);
+      if (pending_select_all_on_activate_) {
+        pending_select_all_on_activate_ = false;
+        input_->selectAll();
+      }
     }
   } else if (ev->type() == QEvent::WindowDeactivate && isVisible() &&
              !settings_open_) {
@@ -1037,11 +1041,20 @@ void LauncherWindow::ShowLauncher(const QString& source,
   show_recent_on_empty_ = false;
   pill_label_->hide();
   input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
-  input_->blockSignals(true);
-  input_->clear();
-  input_->blockSignals(false);
-  model_->Clear();
-  UpdateLayoutGeometry();
+  if (config_.remember_last_query && !last_query_text_.isEmpty()) {
+    input_->blockSignals(true);
+    input_->setText(last_query_text_);
+    input_->blockSignals(false);
+    RefreshSearch();
+    pending_select_all_on_activate_ = true;
+  } else {
+    input_->blockSignals(true);
+    input_->clear();
+    input_->blockSignals(false);
+    model_->Clear();
+    UpdateLayoutGeometry();
+    pending_select_all_on_activate_ = false;
+  }
 
   std::fprintf(stderr, "[launcher] show via %s\n", qPrintable(source));
   PositionLauncherWindow();
@@ -1067,10 +1080,39 @@ void LauncherWindow::ShowLauncher(const QString& source,
   }
 #endif
   input_->setFocus(Qt::ActiveWindowFocusReason);
+  if (pending_select_all_on_activate_) {
+    input_->selectAll();
+  }
 }
 
 void LauncherWindow::HideLauncher(const QString& reason) {
   if (settings_open_ || !isVisible()) return;
+  if (suppress_remember_on_next_hide_) {
+    last_query_text_.clear();
+    suppress_remember_on_next_hide_ = false;
+  } else if (config_.remember_last_query) {
+    QString remembered;
+    if (!chained_item_.has_value()) {
+      remembered = input_->text();
+    } else if (chained_item_->kind == ItemKind::kQuicklink &&
+               !chained_item_->keywords.isEmpty()) {
+      remembered = input_->text().trimmed().isEmpty()
+                       ? chained_item_->keywords
+                       : (chained_item_->keywords + QLatin1Char(' ') +
+                          input_->text());
+    } else if (chained_item_->id == QLatin1StringView("cmd:clipboard")) {
+      remembered = input_->text().trimmed().isEmpty()
+                       ? QStringLiteral("cb")
+                       : (QStringLiteral("cb ") + input_->text());
+    } else {
+      remembered = chained_item_->title;
+    }
+    last_query_text_ =
+        remembered.trimmed().isEmpty() ? QString() : remembered;
+  } else {
+    last_query_text_.clear();
+  }
+  pending_select_all_on_activate_ = false;
   std::fprintf(stderr, "[launcher] hide (%s)\n", qPrintable(reason));
   hide();
   FlushPendingWindowPositionSave();
@@ -1401,6 +1443,9 @@ void LauncherWindow::OnSettingsRequested() {
       clipboard_history_.Clear();
     }
     ConfigStore::Save(config_);
+    if (!config_.remember_last_query) {
+      last_query_text_.clear();
+    }
     engine_.SetQuicklinks(config_.quicklinks);
     engine_.SetFallbackQuicklinkId(config_.fallback_quicklink_id);
     SyncClipboardToEngine();
@@ -1524,11 +1569,15 @@ void LauncherWindow::ExecuteResult(const SearchResult& res,
       return;
     }
     if (item.target == "rebuild") {
+      suppress_remember_on_next_hide_ = true;
+      last_query_text_.clear();
       HideLauncher("rebuild");
       StartAsyncCatalogScan();
       return;
     }
     if (item.target == "configure_hotkey") {
+      suppress_remember_on_next_hide_ = true;
+      last_query_text_.clear();
       HideLauncher("configure_hotkey");
       emit ConfigureHotkeyRequested();
       return;
@@ -1623,6 +1672,12 @@ void LauncherWindow::ExecuteResult(const SearchResult& res,
       platform_->CopyToClipboard(item_copy.copy_text);
     }
     dispatch_action = QStringLiteral("open_url");
+  }
+
+  if (item.kind == ItemKind::kSystemCommand ||
+      action_id == QLatin1StringView("move_to_trash")) {
+    suppress_remember_on_next_hide_ = true;
+    last_query_text_.clear();
   }
 
   // Hide the always-on-top launcher before spawning so any OS security/UAC

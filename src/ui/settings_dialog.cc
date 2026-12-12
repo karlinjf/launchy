@@ -509,6 +509,16 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
       hide_focus_toggle_, win_behavior_card));
   win_behavior_layout->addWidget(MakeCardDivider(win_behavior_card));
 
+  remember_query_toggle_ = new ToggleSwitch(win_behavior_card);
+  remember_query_toggle_->setChecked(config.remember_last_query);
+  toggles_.append(remember_query_toggle_);
+  win_behavior_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Remember last query"),
+      QStringLiteral(
+          "Pre-fill and select your last entry when reopening Launchy"),
+      remember_query_toggle_, win_behavior_card));
+  win_behavior_layout->addWidget(MakeCardDivider(win_behavior_card));
+
   preview_toggle_ = new ToggleSwitch(win_behavior_card);
   preview_toggle_->setChecked(config.show_preview_pane);
   toggles_.append(preview_toggle_);
@@ -1358,6 +1368,7 @@ AppConfig SettingsDialog::BuildUpdatedConfig() const {
   }
   out.start_on_login = autostart_toggle_->isChecked();
   out.hide_on_focus_lost = hide_focus_toggle_->isChecked();
+  out.remember_last_query = remember_query_toggle_->isChecked();
   out.show_preview_pane = preview_toggle_->isChecked();
   out.index_bookmarks = bookmarks_toggle_->isChecked();
   out.index_recent_files = recent_toggle_->isChecked();

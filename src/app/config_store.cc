@@ -134,6 +134,10 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
   if (obj.contains("hide_on_focus_lost")) {
     config.hide_on_focus_lost = obj.value("hide_on_focus_lost").toBool(true);
   }
+  if (obj.contains("remember_last_query")) {
+    config.remember_last_query =
+        obj.value("remember_last_query").toBool(true);
+  }
   if (obj.contains("show_preview_pane")) {
     config.show_preview_pane = obj.value("show_preview_pane").toBool(true);
   }
@@ -247,6 +251,7 @@ bool ConfigStore::Save(const AppConfig& config) {
 
   QJsonObject obj;
   obj.insert("hide_on_focus_lost", config.hide_on_focus_lost);
+  obj.insert("remember_last_query", config.remember_last_query);
   obj.insert("show_preview_pane", config.show_preview_pane);
   obj.insert("index_bookmarks", config.index_bookmarks);
   obj.insert("index_recent_files", config.index_recent_files);

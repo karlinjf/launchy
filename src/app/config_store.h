@@ -24,6 +24,7 @@ QList<CatalogDirectory> DefaultCatalogDirectories();
 
 struct AppConfig {
   bool hide_on_focus_lost = true;
+  bool remember_last_query = true;
   bool show_preview_pane = true;
   bool index_bookmarks = true;
   bool index_recent_files = true;

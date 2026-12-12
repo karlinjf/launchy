@@ -50,6 +50,7 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
 
   AppConfig cfg;
   cfg.hide_on_focus_lost = false;
+  cfg.remember_last_query = false;
   cfg.show_preview_pane = false;
   cfg.index_bookmarks = false;
   cfg.index_recent_files = false;
@@ -79,6 +80,7 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
 
   const AppConfig loaded = ConfigStore::LoadOrCreateDefault();
   EXPECT_FALSE(loaded.hide_on_focus_lost);
+  EXPECT_FALSE(loaded.remember_last_query);
   EXPECT_FALSE(loaded.show_preview_pane);
   EXPECT_FALSE(loaded.index_bookmarks);
   EXPECT_FALSE(loaded.index_recent_files);
