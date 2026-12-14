@@ -1,8 +1,22 @@
 #include "ui/icon_cache.h"
 
 #include <QColor>
+#include <cstdint>
 #ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+// clang-format off
+#include <windows.h>
+#include <objbase.h>
+#include <shobjidl.h>
+// clang-format on
+#include <QDir>
 #include <QFileIconProvider>
+#include <QImage>
 #else
 #include <sys/stat.h>
 #endif
@@ -59,6 +73,82 @@ bool IsSafeAbsoluteIconFile(const QString& path, const QFileInfo& info) {
   return true;
 }
 
+#ifdef Q_OS_WIN
+QImage ImageFromShellHBitmap(HBITMAP hbm) {
+  BITMAP bm{};
+  if (::GetObjectW(hbm, sizeof(bm), &bm) == sizeof(bm) && bm.bmWidth > 0 &&
+      bm.bmHeight > 0 && bm.bmBitsPixel == 32) {
+    QImage argb(bm.bmWidth, bm.bmHeight, QImage::Format_ARGB32_Premultiplied);
+    if (!argb.isNull()) {
+      BITMAPINFOHEADER bi{};
+      bi.biSize = sizeof(bi);
+      bi.biWidth = bm.bmWidth;
+      bi.biHeight = -bm.bmHeight;
+      bi.biPlanes = 1;
+      bi.biBitCount = 32;
+      bi.biCompression = BI_RGB;
+
+      HDC hdc = ::GetDC(nullptr);
+      const int rows =
+          hdc ? ::GetDIBits(hdc, hbm, 0, static_cast<UINT>(bm.bmHeight),
+                            argb.bits(), reinterpret_cast<BITMAPINFO*>(&bi),
+                            DIB_RGB_COLORS)
+              : 0;
+      if (hdc) {
+        ::ReleaseDC(nullptr, hdc);
+      }
+      if (rows > 0) {
+        const auto* px = reinterpret_cast<const uint32_t*>(argb.constBits());
+        const size_t count = static_cast<size_t>(argb.width()) *
+                             static_cast<size_t>(argb.height());
+        for (size_t i = 0; i < count; ++i) {
+          if ((px[i] >> 24) != 0) {
+            return argb;
+          }
+        }
+      }
+    }
+  }
+  return QImage::fromHBITMAP(hbm);
+}
+
+QPixmap LoadShellItemPixmap(const QString& parsing_name, int size_px) {
+  if (parsing_name.isEmpty()) return {};
+  const HRESULT hr_co = ::CoInitializeEx(
+      nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  IShellItemImageFactory* factory = nullptr;
+  const std::wstring wname = parsing_name.toStdWString();
+  HRESULT hr = ::SHCreateItemFromParsingName(wname.c_str(), nullptr,
+                                            IID_PPV_ARGS(&factory));
+  QPixmap result;
+  if (SUCCEEDED(hr) && factory) {
+    HBITMAP hbm = nullptr;
+    const SIZE sz{size_px, size_px};
+    hr = factory->GetImage(sz, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK, &hbm);
+    if (FAILED(hr) || !hbm) {
+      hr = factory->GetImage(sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hbm);
+    }
+    if (SUCCEEDED(hr) && hbm) {
+      const QImage img = ImageFromShellHBitmap(hbm);
+      ::DeleteObject(hbm);
+      if (!img.isNull()) {
+        QPixmap pm = QPixmap::fromImage(img);
+        if (pm.width() != size_px || pm.height() != size_px) {
+          pm = pm.scaled(size_px, size_px, Qt::KeepAspectRatio,
+                         Qt::SmoothTransformation);
+        }
+        result = pm;
+      }
+    }
+    factory->Release();
+  }
+  if (SUCCEEDED(hr_co)) {
+    ::CoUninitialize();
+  }
+  return result;
+}
+#endif
+
 }  // namespace
 
 QPixmap IconCache::GetPixmap(const QString& icon_name,
@@ -100,10 +190,25 @@ QPixmap IconCache::RenderIcon(const QString& name,
     return pm;
   }
 
+  if (name.startsWith("uwp:")) {
+#ifdef Q_OS_WIN
+    QPixmap uwp_pm =
+        LoadShellItemPixmap(QStringLiteral("shell:AppsFolder\\") + name.mid(4),
+                            size_px);
+    if (!uwp_pm.isNull()) return uwp_pm;
+#endif
+  }
+
   if (name.startsWith("mime:")) {
     const QString path = name.mid(5);
     QFileInfo info(path);
 #ifdef Q_OS_WIN
+    if (path.endsWith(QLatin1StringView(".lnk"), Qt::CaseInsensitive) &&
+        !info.exists()) {
+      QPixmap lnk_pm =
+          LoadShellItemPixmap(QDir::toNativeSeparators(path), size_px);
+      if (!lnk_pm.isNull()) return lnk_pm;
+    }
     QFileIconProvider provider;
     QIcon win_icon = provider.icon(info);
     if (!win_icon.isNull()) {

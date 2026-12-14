@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(launchy VERSION 3.0.4 LANGUAGES CXX)
+project(launchy VERSION 3.0.5 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,6 +52,7 @@ if(WIN32)
       user32
       ole32
       uuid
+      gdi32
   )
 else()
   add_library(launchy_platform STATIC

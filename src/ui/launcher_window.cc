@@ -1209,6 +1209,10 @@ void LauncherWindow::UpdateFooterHints() {
     hints_label_->setText("↵ Run Action · Esc Back");
     return;
   }
+  if (chained_item_.has_value()) {
+    hints_label_->setText("↵ Run · Backspace Back · Esc Close");
+    return;
+  }
   const int row = results_view_->currentIndex().row();
   const SearchResult* res = model_->ResultAt(row);
   if (!res) {
@@ -1241,7 +1245,7 @@ void LauncherWindow::UpdateFooterHints() {
       hints << "↵ Open" << "Tab Browse" << "Ctrl+K Actions";
       break;
     case ItemKind::kFile:
-      hints << "↵ Open" << "Ctrl+↵ Reveal" << "Ctrl+K Actions";
+      hints << "↵ Open" << "Tab Actions" << "Ctrl+↵ Folder" << "Ctrl+K Menu";
       break;
     case ItemKind::kApplication:
       hints << "↵ Open";
@@ -1251,7 +1255,7 @@ void LauncherWindow::UpdateFooterHints() {
           break;
         }
       }
-      if (res->item.supports_tab_chain) hints << "Tab Args";
+      if (res->item.supports_tab_chain) hints << "Tab Actions/Args";
       hints << "Ctrl+K Actions";
       break;
     case ItemKind::kSystemCommand:
@@ -1736,6 +1740,7 @@ void LauncherWindow::OnLaunchCompleted(bool ok, const QString& query_str,
   }
 
   if (action_id == QLatin1StringView("launch") ||
+      action_id == QLatin1StringView("run_with_args") ||
       action_id == QLatin1StringView("new_window") ||
       action_id.startsWith(QLatin1StringView("desktop_action:")) ||
       action_id == QLatin1StringView("open_url") ||

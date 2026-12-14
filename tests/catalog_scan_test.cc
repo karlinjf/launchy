@@ -82,6 +82,10 @@ TEST_F(CatalogScanTest, IndexesFilesOnlyWhenIncludeDirsIsFalse) {
                                    QStringLiteral("inside.txt")}));
   for (const CatalogItem& item : items) {
     EXPECT_EQ(item.kind, ItemKind::kFile);
+    EXPECT_TRUE(item.supports_tab_chain);
+    ASSERT_GE(item.actions.size(), 2);
+    EXPECT_EQ(item.actions[1].id, "reveal_file");
+    EXPECT_EQ(item.actions[1].label, "Open Containing Folder");
   }
 }
 

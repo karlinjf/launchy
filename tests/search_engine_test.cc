@@ -404,5 +404,82 @@ TEST(SearchEngineTest,
   EXPECT_EQ(boosted[0].item.id, "file:/tmp/report.pdf");
 }
 
+TEST(SearchEngineTest, TabChainingListsAndFiltersActionsForFilesAndApps) {
+  SearchEngine engine;
+
+  CatalogItem exe_file;
+  exe_file.id = QStringLiteral("file:c:/tools/app.exe");
+  exe_file.title = QStringLiteral("app.exe");
+  exe_file.subtitle = QStringLiteral("C:\\Tools\\app.exe");
+  exe_file.target = QStringLiteral("C:/Tools/app.exe");
+  exe_file.kind = ItemKind::kFile;
+  exe_file.supports_tab_chain = true;
+  exe_file.actions = {
+      {"open_file", "Open File", "Enter", false},
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
+      {"copy_path", "Copy Path", "Ctrl+C", false},
+  };
+
+  auto file_actions = engine.Search(u"", exe_file, false, 1000);
+  ASSERT_EQ(file_actions.size(), 3);
+  EXPECT_EQ(file_actions[0].item.title, "Open Containing Folder");
+  EXPECT_EQ(file_actions[0].item.actions[0].id, "reveal_file");
+  EXPECT_EQ(file_actions[1].item.title, "Copy Path");
+  EXPECT_EQ(file_actions[2].item.title, "Open File");
+
+  auto folder_filter = engine.Search(u"folder", exe_file, false, 1000);
+  ASSERT_FALSE(folder_filter.isEmpty());
+  EXPECT_EQ(folder_filter[0].item.title, "Open Containing Folder");
+  EXPECT_EQ(folder_filter[0].item.actions[0].id, "reveal_file");
+
+  auto exe_args = engine.Search(u"--version", exe_file, false, 1000);
+  ASSERT_EQ(exe_args.size(), 1);
+  EXPECT_EQ(exe_args[0].item.subtitle, "Run with arguments");
+  EXPECT_EQ(exe_args[0].item.actions[0].id, "run_with_args");
+  EXPECT_EQ(exe_args[0].item.exec_argv,
+            (QStringList{"C:/Tools/app.exe", "--version"}));
+
+  CatalogItem app = MakeApp("app:term", "Terminal");
+  app.actions = {
+      {"launch", "Open", "Enter", false},
+      {"reveal_desktop", "Open Containing Folder", "Ctrl+Enter", false},
+      {"copy_target", "Copy Path", "Ctrl+C", false},
+  };
+
+  auto app_actions = engine.Search(u"", app, false, 1000);
+  ASSERT_EQ(app_actions.size(), 3);
+  EXPECT_EQ(app_actions[0].item.title, "Open Containing Folder");
+  EXPECT_EQ(app_actions[0].item.actions[0].id, "reveal_desktop");
+
+  auto app_folder = engine.Search(u"open", app, false, 1000);
+  ASSERT_GE(app_folder.size(), 2);
+  EXPECT_EQ(app_folder[0].item.title, "Open");
+
+  auto app_containing = engine.Search(u"folder", app, false, 1000);
+  ASSERT_FALSE(app_containing.isEmpty());
+  EXPECT_EQ(app_containing[0].item.title, "Open Containing Folder");
+
+  auto app_args = engine.Search(u"-e htop", app, false, 1000);
+  ASSERT_EQ(app_args.size(), 1);
+  EXPECT_EQ(app_args[0].item.exec_argv,
+            (QStringList{"/bin/true", "-e", "htop"}));
+
+  // Linux .desktop apps keep "Reveal .desktop File" behind real app actions
+  // like New Window on empty Tab chaining.
+  CatalogItem linux_app = MakeApp("app:chrome", "Google Chrome");
+  linux_app.actions = {
+      {"launch", "Launch Application", "Enter", false},
+      {"new_window", "New Window", "Ctrl+Enter", false},
+      {"reveal_desktop", "Reveal .desktop File", "", false},
+      {"copy_path", "Copy .desktop Path", "Ctrl+C", false},
+  };
+  auto linux_chained = engine.Search(u"", linux_app, false, 1000);
+  ASSERT_EQ(linux_chained.size(), 4);
+  EXPECT_EQ(linux_chained[0].item.title, "New Window");
+  EXPECT_EQ(linux_chained[1].item.title, "Reveal .desktop File");
+  EXPECT_EQ(linux_chained[2].item.title, "Copy .desktop Path");
+  EXPECT_EQ(linux_chained[3].item.title, "Launch Application");
+}
+
 }  // namespace
 }  // namespace launchy

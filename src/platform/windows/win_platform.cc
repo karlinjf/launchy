@@ -12,6 +12,9 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <knownfolders.h>
+#include <propkey.h>
+#include <shlguid.h>
 // clang-format on
 
 #include <QClipboard>
@@ -49,6 +52,37 @@ bool IsIgnoredDirectoryName(const QString& name) {
   return lower == ".git" || lower == "node_modules" || lower == "target" ||
          lower == "build" || lower == "__pycache__" || lower == ".cache" ||
          lower == ".venv";
+}
+
+bool IsLnkFile(const QFileInfo& info) {
+  return info.suffix().compare(QLatin1StringView("lnk"), Qt::CaseInsensitive) ==
+         0;
+}
+
+bool IsExistingDiskEntry(const QString& path) {
+  const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+  const DWORD attrs = ::GetFileAttributesW(wpath.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES &&
+         (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+bool IsWindowsJunkFileName(const QString& name) {
+  return name.compare(QLatin1StringView("desktop.ini"), Qt::CaseInsensitive) ==
+             0 ||
+         name.compare(QLatin1StringView("thumbs.db"), Qt::CaseInsensitive) == 0;
+}
+
+QString FileTabPlaceholder(const QString& name, bool is_dir,
+                           const QFileInfo& info) {
+  if (is_dir) {
+    return QStringLiteral("Browse ") + name + QStringLiteral("...");
+  }
+  const QString ext = info.suffix().toLower();
+  if (ext == QLatin1StringView("exe") || ext == QLatin1StringView("bat") ||
+      ext == QLatin1StringView("cmd") || ext == QLatin1StringView("com")) {
+    return QStringLiteral("Action or arguments...");
+  }
+  return QStringLiteral("Action...");
 }
 
 QStringList StartMenuRoots() {
@@ -95,8 +129,9 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
   if (!dir.exists()) return;
 
   const QDir::Filters filter =
-      spec.dirs_only ? (QDir::Dirs | QDir::NoDotAndDotDot)
-                     : (QDir::AllEntries | QDir::NoDotAndDotDot);
+      spec.dirs_only
+          ? (QDir::Dirs | QDir::NoDotAndDotDot)
+          : (QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot);
   const QFileInfoList entries =
       dir.entryInfoList(filter, QDir::DirsFirst | QDir::Name);
   for (const QFileInfo& info : entries) {
@@ -105,9 +140,14 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
     if (name.startsWith('.')) continue;
 
     const bool is_dir = info.isDir();
+    if (!is_dir && IsWindowsJunkFileName(name)) continue;
     if (is_dir && IsIgnoredDirectoryName(name)) continue;
 
     const QString full_path = info.absoluteFilePath();
+    if (!is_dir && !info.exists() &&
+        !(IsLnkFile(info) && IsExistingDiskEntry(full_path))) {
+      continue;
+    }
     const QString canon_key = full_path.toLower();
     if (!seen_paths->contains(canon_key)) {
       bool include = false;
@@ -140,11 +180,11 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
         item.copy_text = QDir::toNativeSeparators(full_path);
         item.icon_name = "mime:" + full_path;
         item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
-        item.supports_tab_chain = is_dir;
-        item.tab_placeholder = is_dir ? ("Browse " + name + "...") : QString();
+        item.supports_tab_chain = true;
+        item.tab_placeholder = FileTabPlaceholder(name, is_dir, info);
         item.actions = {
             {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-            {"reveal_file", "Show in Explorer", "Ctrl+Enter", false},
+            {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
             {"copy_path", "Copy Path", "Ctrl+C", false},
             {"open_terminal", "Open in Terminal", "", false},
             {"move_to_trash", "Move to Recycle Bin", "", true},
@@ -294,6 +334,164 @@ QString JoinWinCmdArgs(const QStringList& args) {
   return quoted.join(u' ');
 }
 
+QString WindowsDirBinaryPath(const wchar_t* filename) {
+  UINT cap = MAX_PATH;
+  std::wstring buf(cap, L'\0');
+  UINT len = ::GetWindowsDirectoryW(buf.data(), cap);
+  if (len > cap) {
+    buf.resize(len);
+    len = ::GetWindowsDirectoryW(buf.data(), len);
+  }
+  if (len == 0 || len >= buf.size()) {
+    return {};
+  }
+  buf.resize(len);
+  const QString dir = QString::fromStdWString(buf);
+  return QDir::toNativeSeparators(dir + u'/' + QString::fromWCharArray(filename));
+}
+
+bool LaunchAppsFolderItem(const QString& aumid, const QString& args_str) {
+  if (aumid.isEmpty() || aumid.contains(QChar(u'\0')) ||
+      aumid.contains(u'\r') || aumid.contains(u'\n')) {
+    return false;
+  }
+
+  {
+    ComInitGuard com;
+    if (com.Ok()) {
+      IApplicationActivationManager* mgr = nullptr;
+      HRESULT hr = ::CoCreateInstance(
+          CLSID_ApplicationActivationManager, nullptr, CLSCTX_LOCAL_SERVER,
+          IID_PPV_ARGS(&mgr));
+      if (SUCCEEDED(hr) && mgr) {
+        const std::wstring waumid = aumid.toStdWString();
+        const std::wstring wargs = args_str.toStdWString();
+        DWORD pid = 0;
+        hr = mgr->ActivateApplication(
+            waumid.c_str(), wargs.empty() ? nullptr : wargs.c_str(), AO_NONE,
+            &pid);
+        mgr->Release();
+        if (SUCCEEDED(hr)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  const QString shell_target = QStringLiteral("shell:AppsFolder\\") + aumid;
+  if (ShellOpenWithCom(shell_target, args_str, QString())) {
+    return true;
+  }
+
+  const QString explorer_exe = WindowsDirBinaryPath(L"explorer.exe");
+  if (!explorer_exe.isEmpty() && QFileInfo::exists(explorer_exe)) {
+    qint64 pid = 0;
+    return QProcess::startDetached(explorer_exe, {shell_target}, {}, &pid);
+  }
+  return false;
+}
+
+void ScanAppsFolder(QSet<QString>* seen_names, QList<CatalogItem>* out) {
+  ComInitGuard com;
+  if (!com.Ok()) return;
+
+  IShellItem* apps_folder = nullptr;
+  HRESULT hr = ::SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT,
+                                      nullptr, IID_PPV_ARGS(&apps_folder));
+  if (FAILED(hr) || !apps_folder) {
+    return;
+  }
+
+  IEnumShellItems* enum_items = nullptr;
+  hr = apps_folder->BindToHandler(nullptr, BHID_EnumItems,
+                                  IID_PPV_ARGS(&enum_items));
+  if (FAILED(hr) || !enum_items) {
+    apps_folder->Release();
+    return;
+  }
+
+  QSet<QString> seen_aumids;
+  IShellItem* child = nullptr;
+  while (enum_items->Next(1, &child, nullptr) == S_OK) {
+    if (!child) continue;
+
+    LPWSTR raw_name = nullptr;
+    QString title;
+    if (SUCCEEDED(child->GetDisplayName(SIGDN_NORMALDISPLAY, &raw_name)) &&
+        raw_name) {
+      title = QString::fromWCharArray(raw_name).trimmed();
+      ::CoTaskMemFree(raw_name);
+    }
+
+    const QString lower_title = title.toLower();
+    const bool skip_title =
+        title.isEmpty() ||
+        lower_title.contains(QLatin1StringView("uninstall")) ||
+        lower_title == QLatin1StringView("launchy") ||
+        seen_names->contains(lower_title);
+
+    QString aumid;
+    if (!skip_title) {
+      IShellItem2* item2 = nullptr;
+      if (SUCCEEDED(child->QueryInterface(IID_PPV_ARGS(&item2))) && item2) {
+        LPWSTR raw_aumid = nullptr;
+        if (SUCCEEDED(item2->GetString(PKEY_AppUserModel_ID, &raw_aumid)) &&
+            raw_aumid) {
+          aumid = QString::fromWCharArray(raw_aumid).trimmed();
+          ::CoTaskMemFree(raw_aumid);
+        }
+        item2->Release();
+      }
+      if (aumid.isEmpty()) {
+        LPWSTR raw_rel = nullptr;
+        if (SUCCEEDED(child->GetDisplayName(SIGDN_PARENTRELATIVEPARSING,
+                                            &raw_rel)) &&
+            raw_rel) {
+          aumid = QString::fromWCharArray(raw_rel).trimmed();
+          ::CoTaskMemFree(raw_rel);
+        }
+      }
+    }
+
+    child->Release();
+    child = nullptr;
+
+    if (skip_title || aumid.isEmpty() || aumid.contains(QChar(u'\0')) ||
+        aumid.contains(u'\r') || aumid.contains(u'\n')) {
+      continue;
+    }
+
+    const QString lower_aumid = aumid.toLower();
+    if (seen_aumids.contains(lower_aumid)) {
+      continue;
+    }
+    seen_aumids.insert(lower_aumid);
+    seen_names->insert(lower_title);
+
+    const QString shell_target = QStringLiteral("shell:AppsFolder\\") + aumid;
+    CatalogItem app;
+    app.id = QStringLiteral("uwp:") + lower_aumid;
+    app.title = title;
+    app.subtitle = QStringLiteral("Application");
+    app.keywords = aumid;
+    app.target = shell_target;
+    app.exec_argv = {shell_target};
+    app.icon_name = QStringLiteral("uwp:") + aumid;
+    app.copy_text = shell_target;
+    app.kind = ItemKind::kApplication;
+    app.supports_tab_chain = true;
+    app.tab_placeholder = QStringLiteral("Action or arguments...");
+    app.actions = {
+        {"launch", "Open", "Enter", false},
+        {"copy_target", "Copy App ID", "Ctrl+C", false},
+    };
+    out->append(std::move(app));
+  }
+
+  enum_items->Release();
+  apps_folder->Release();
+}
+
 }  // namespace
 
 QList<CatalogItem> WinPlatform::ScanApplications() const {
@@ -303,11 +501,15 @@ QList<CatalogItem> WinPlatform::ScanApplications() const {
   const QStringList filters = {QStringLiteral("*.lnk"), QStringLiteral("*.exe"),
                                QStringLiteral("*.url")};
   for (const QString& root : StartMenuRoots()) {
-    QDirIterator it(root, filters, QDir::Files | QDir::Readable,
+    QDirIterator it(root, filters, QDir::Files | QDir::System,
                     QDirIterator::Subdirectories);
     while (it.hasNext()) {
       const QString full_path = it.next();
       const QFileInfo info(full_path);
+      if (!info.exists() &&
+          !(IsLnkFile(info) && IsExistingDiskEntry(full_path))) {
+        continue;
+      }
       const QString title = info.completeBaseName().trimmed();
       if (title.isEmpty()) continue;
 
@@ -332,15 +534,16 @@ QList<CatalogItem> WinPlatform::ScanApplications() const {
       app.copy_text = QDir::toNativeSeparators(full_path);
       app.kind = ItemKind::kApplication;
       app.supports_tab_chain = true;
-      app.tab_placeholder = QStringLiteral("Arguments...");
+      app.tab_placeholder = QStringLiteral("Action or arguments...");
       app.actions = {
           {"launch", "Open", "Enter", false},
-          {"reveal_desktop", "Open File Location", "Ctrl+Enter", false},
+          {"reveal_desktop", "Open Containing Folder", "Ctrl+Enter", false},
           {"copy_target", "Copy Path", "Ctrl+C", false},
       };
       items.append(std::move(app));
     }
   }
+  ScanAppsFolder(&seen_names, &items);
   return items;
 }
 
@@ -390,12 +593,12 @@ QList<CatalogItem> WinPlatform::ScanRecentFiles(int max_items) const {
     item.copy_text = QDir::toNativeSeparators(item.target);
     item.icon_name = "mime:" + item.target;
     item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
-    item.supports_tab_chain = is_dir;
+    item.supports_tab_chain = true;
     item.tab_placeholder =
-        is_dir ? ("Browse " + item.title + "...") : QString();
+        FileTabPlaceholder(item.title, is_dir, target_info);
     item.actions = {
         {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-        {"reveal_file", "Show in Explorer", "Ctrl+Enter", false},
+        {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
         {"copy_path", "Copy Path", "Ctrl+C", false},
         {"open_terminal", "Open in Terminal", "", false},
         {"move_to_trash", "Move to Recycle Bin", "", true},
@@ -467,8 +670,20 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
     CopyToClipboard(item.keywords);
     return true;
   }
-  if (action_id == QLatin1StringView("reveal_desktop") ||
-      action_id == QLatin1StringView("reveal_file")) {
+  if (action_id == QLatin1StringView("reveal_desktop")) {
+    if (item.target.endsWith(QLatin1StringView(".lnk"), Qt::CaseInsensitive)) {
+      QString resolved_target;
+      QString resolved_args;
+      QString resolved_dir;
+      if (ResolveShellLink(item.target, &resolved_target, &resolved_args,
+                           &resolved_dir) &&
+          !resolved_target.isEmpty() && QFileInfo::exists(resolved_target)) {
+        return RevealInFileManager(resolved_target);
+      }
+    }
+    return RevealInFileManager(item.target);
+  }
+  if (action_id == QLatin1StringView("reveal_file")) {
     return RevealInFileManager(item.target);
   }
   if (action_id == QLatin1StringView("open_terminal")) {
@@ -479,8 +694,9 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
   if (action_id == QLatin1StringView("move_to_trash")) {
     return MoveToTrash(item.target);
   }
-  if (action_id == QLatin1StringView("open_file") ||
-      item.kind == ItemKind::kFile || item.kind == ItemKind::kDirectory) {
+  if (action_id != QLatin1StringView("run_with_args") &&
+      (action_id == QLatin1StringView("open_file") ||
+       item.kind == ItemKind::kFile || item.kind == ItemKind::kDirectory)) {
     const QFileInfo info(item.target);
     const QString workdir = QDir::toNativeSeparators(
         info.isDir() ? info.absoluteFilePath() : info.absolutePath());
@@ -512,9 +728,22 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
     return false;
   }
 
+  constexpr QLatin1StringView kAppsPrefix("shell:AppsFolder\\");
+  if (item.exec_argv.first().startsWith(kAppsPrefix, Qt::CaseInsensitive)) {
+    const QString aumid = item.exec_argv.first().mid(kAppsPrefix.size());
+    const QString args_str = item.exec_argv.size() > 1
+                                 ? JoinWinCmdArgs(item.exec_argv.mid(1))
+                                 : QString();
+    return LaunchAppsFolderItem(aumid, args_str);
+  }
+
   const QString program = QDir::toNativeSeparators(item.exec_argv.first());
   const QString workdir = QDir::toNativeSeparators(
-      item.working_dir.isEmpty() ? QDir::homePath() : item.working_dir);
+      !item.working_dir.isEmpty()
+          ? item.working_dir
+          : (item.kind == ItemKind::kFile
+                 ? QFileInfo(item.target).absolutePath()
+                 : QDir::homePath()));
   if (item.exec_argv.size() == 1) {
     return ShellOpenWithCom(program, QString(), workdir);
   }

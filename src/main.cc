@@ -55,6 +55,8 @@ int main(int argc, char* argv[]) {
       return 0;
     }
     if (arg == "--scan-stats") {
+      const bool verbose =
+          argc > 2 && std::string_view(argv[2]) == "--verbose";
       QCoreApplication cli_app(argc, argv);
       launchy::AppConfig config = launchy::ConfigStore::LoadOrCreateDefault();
 #ifdef Q_OS_WIN
@@ -77,6 +79,16 @@ int main(int argc, char* argv[]) {
                   static_cast<long long>(files.size()),
                   static_cast<long long>(recent.size()),
                   static_cast<long long>(bookmarks.size()));
+      if (verbose) {
+        for (const auto& item : apps) {
+          std::printf("app\t%s\t%s\t%s\n", qPrintable(item.id),
+                      qPrintable(item.title), qPrintable(item.target));
+        }
+        for (const auto& item : files) {
+          std::printf("file\t%s\t%s\t%s\n", qPrintable(item.id),
+                      qPrintable(item.title), qPrintable(item.target));
+        }
+      }
       return 0;
     }
     if (arg == "toggle") {

@@ -122,11 +122,12 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
         item.copy_text = full_path;
         item.icon_name = "mime:" + full_path;
         item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
-        item.supports_tab_chain = is_dir;
-        item.tab_placeholder = is_dir ? ("Browse " + name + "...") : QString();
+        item.supports_tab_chain = true;
+        item.tab_placeholder = is_dir ? ("Browse " + name + "...")
+                                      : QStringLiteral("Action...");
         item.actions = {
             {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-            {"reveal_file", "Reveal in Files", "Ctrl+Enter", false},
+            {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
             {"copy_path", "Copy Path", "Ctrl+C", false},
             {"open_terminal", "Open in Terminal", "", false},
             {"move_to_trash", "Move to Trash", "", true},
@@ -279,8 +280,9 @@ bool LinuxPlatform::LaunchItem(const CatalogItem& item,
     }
     return false;
   }
-  if (action_id == QLatin1StringView("open_file") ||
-      item.kind == ItemKind::kFile || item.kind == ItemKind::kDirectory) {
+  if (action_id != QLatin1StringView("run_with_args") &&
+      (action_id == QLatin1StringView("open_file") ||
+       item.kind == ItemKind::kFile || item.kind == ItemKind::kDirectory)) {
     return QDesktopServices::openUrl(QUrl::fromLocalFile(item.target));
   }
   if (action_id == QLatin1StringView("open_and_copy")) {
@@ -310,8 +312,11 @@ bool LinuxPlatform::LaunchItem(const CatalogItem& item,
 
   const QString program = item.exec_argv.first();
   QStringList args = item.exec_argv.mid(1);
-  QString workdir =
-      item.working_dir.isEmpty() ? QDir::homePath() : item.working_dir;
+  QString workdir = item.working_dir;
+  if (workdir.isEmpty()) {
+    workdir = item.kind == ItemKind::kFile ? QFileInfo(item.target).absolutePath()
+                                           : QDir::homePath();
+  }
 
   qint64 pid = 0;
   return QProcess::startDetached(program, args, workdir, &pid);

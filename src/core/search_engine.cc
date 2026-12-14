@@ -50,6 +50,33 @@ QString NormalizeItemId(const QString& id) {
   return id;
 }
 
+bool IsRunnableExecutableFile(const CatalogItem& item) {
+  if (item.kind == ItemKind::kApplication) {
+    return true;
+  }
+  if (item.kind != ItemKind::kFile) {
+    return false;
+  }
+  return item.target.endsWith(QLatin1StringView(".exe"), Qt::CaseInsensitive) ||
+         item.target.endsWith(QLatin1StringView(".bat"), Qt::CaseInsensitive) ||
+         item.target.endsWith(QLatin1StringView(".cmd"), Qt::CaseInsensitive) ||
+         item.target.endsWith(QLatin1StringView(".com"), Qt::CaseInsensitive);
+}
+
+CatalogItem MakeChainedActionItem(const CatalogItem& base,
+                                  const ItemAction& act) {
+  CatalogItem out = base;
+  out.title = act.label;
+  out.subtitle = base.subtitle.isEmpty()
+                     ? base.title
+                     : (base.title + QStringLiteral(" — ") + base.subtitle);
+  out.actions = {act};
+  out.supports_tab_chain = false;
+  out.requires_confirmation = base.requires_confirmation || act.is_destructive ||
+                              act.id == QLatin1StringView("move_to_trash");
+  return out;
+}
+
 CatalogItem BuildQuicklinkRunItem(const Quicklink& link, const QString& rest) {
   CatalogItem out;
   out.id = link.id + ":run";
@@ -510,14 +537,73 @@ QList<SearchResult> SearchEngine::Search(
                                   1000,
                                   {},
                                   QStringLiteral("Quicklink")});
-    } else if (base.kind == ItemKind::kApplication) {
-      CatalogItem out = base;
-      static const QRegularExpression ws_re("\\s+");
-      QStringList extra = trimmed.split(ws_re, Qt::SkipEmptyParts);
-      out.exec_argv.append(extra);
-      out.title = trimmed.isEmpty() ? base.title : base.title + " " + trimmed;
-      out.subtitle = "Run with arguments";
-      results.append(SearchResult{std::move(out), 1000, {}, "Run Command"});
+    } else if (base.kind == ItemKind::kApplication ||
+               base.kind == ItemKind::kFile) {
+      if (trimmed.isEmpty()) {
+        if (base.actions.isEmpty()) {
+          if (base.kind == ItemKind::kApplication) {
+            CatalogItem out = base;
+            out.title = base.title;
+            out.subtitle = QStringLiteral("Run with arguments");
+            out.supports_tab_chain = false;
+            results.append(SearchResult{std::move(out), 1000, {},
+                                        QStringLiteral("Run Command")});
+          }
+          return results;
+        }
+        QList<ItemAction> reveal_acts;
+        QList<ItemAction> middle_acts;
+        QList<ItemAction> default_acts;
+        for (const ItemAction& act : base.actions) {
+          if (act.id == QLatin1StringView("reveal_file") ||
+              (act.id == QLatin1StringView("reveal_desktop") &&
+               act.label == QLatin1StringView("Open Containing Folder"))) {
+            reveal_acts.append(act);
+          } else if (act.id == QLatin1StringView("launch") ||
+                     act.id == QLatin1StringView("open_file")) {
+            default_acts.append(act);
+          } else {
+            middle_acts.append(act);
+          }
+        }
+        QList<ItemAction> ordered;
+        ordered.append(reveal_acts);
+        ordered.append(middle_acts);
+        ordered.append(default_acts);
+        for (int i = 0; i < ordered.size(); ++i) {
+          results.append(SearchResult{
+              MakeChainedActionItem(base, ordered[i]), 1000 - i, {},
+              QStringLiteral("Actions")});
+        }
+      } else {
+        for (const ItemAction& act : base.actions) {
+          if (auto match = FuzzyMatchString(trimmed, act.label)) {
+            results.append(SearchResult{
+                MakeChainedActionItem(base, act), 2000 + match->score,
+                std::move(match->positions), QStringLiteral("Actions")});
+          }
+        }
+        if (IsRunnableExecutableFile(base)) {
+          CatalogItem out = base;
+          static const QRegularExpression ws_re("\\s+");
+          const QStringList extra = trimmed.split(ws_re, Qt::SkipEmptyParts);
+          if (out.exec_argv.isEmpty() && !out.target.isEmpty()) {
+            out.exec_argv = {out.target};
+          }
+          out.exec_argv.append(extra);
+          out.title = base.title + QLatin1Char(' ') + trimmed;
+          out.subtitle = QStringLiteral("Run with arguments");
+          out.actions = {
+              {"run_with_args", "Run with Arguments", "Enter", false}};
+          out.supports_tab_chain = false;
+          results.append(SearchResult{std::move(out), 900, {},
+                                      QStringLiteral("Run Command")});
+        }
+        std::stable_sort(results.begin(), results.end(),
+                         [](const SearchResult& a, const SearchResult& b) {
+                           return a.score > b.score;
+                         });
+      }
     }
     return results;
   }

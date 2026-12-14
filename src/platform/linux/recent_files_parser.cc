@@ -91,11 +91,12 @@ QList<CatalogItem> ParseRecentlyUsedXbel(
     item.copy_text = entry.path;
     item.icon_name = "mime:" + entry.path;
     item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
-    item.supports_tab_chain = is_dir;
-    item.tab_placeholder = is_dir ? ("Browse " + title + "...") : QString();
+    item.supports_tab_chain = true;
+    item.tab_placeholder = is_dir ? ("Browse " + title + "...")
+                                  : QStringLiteral("Action...");
     item.actions = {
         {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-        {"reveal_file", "Reveal in Files", "Ctrl+Enter", false},
+        {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
         {"copy_path", "Copy Path", "Ctrl+C", false},
         {"open_terminal", "Open in Terminal", "", false},
         {"move_to_trash", "Move to Trash", "", true},

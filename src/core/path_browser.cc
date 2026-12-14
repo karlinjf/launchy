@@ -49,11 +49,12 @@ CatalogItem MakePathItem(const QFileInfo& info) {
   item.copy_text = clean_target;
   item.icon_name = QStringLiteral("mime:") + clean_target;
   item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
-  item.supports_tab_chain = is_dir;
-  item.tab_placeholder = is_dir ? ("Browse " + name + "...") : QString();
+  item.supports_tab_chain = true;
+  item.tab_placeholder = is_dir ? ("Browse " + name + "...")
+                                : QStringLiteral("Action...");
   item.actions = {
       {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-      {"reveal_file", "Reveal in Files", "Ctrl+Enter", false},
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
       {"copy_path", "Copy Path", "Ctrl+C", false},
       {"open_terminal", "Open in Terminal", "", false},
       {"move_to_trash", "Move to Trash", "", true},
@@ -112,6 +113,9 @@ QList<SearchResult> BrowsePathQuery(QStringView query, int max_results) {
   }
 
   QDir::Filters flags = QDir::AllEntries | QDir::NoDotAndDotDot;
+#ifdef Q_OS_WIN
+  flags |= QDir::System;
+#endif
   if (filter.startsWith(u'.')) {
     flags |= QDir::Hidden;
   }
@@ -122,6 +126,20 @@ QList<SearchResult> BrowsePathQuery(QStringView query, int max_results) {
   QList<SearchResult> results;
   for (const QFileInfo& info : entries) {
     const QString name = info.fileName();
+#ifdef Q_OS_WIN
+    if (!filter.startsWith(u'.') &&
+        (name.compare(QLatin1StringView("desktop.ini"), Qt::CaseInsensitive) ==
+             0 ||
+         name.compare(QLatin1StringView("thumbs.db"), Qt::CaseInsensitive) ==
+             0)) {
+      continue;
+    }
+    if (!info.isDir() && !info.exists() &&
+        info.suffix().compare(QLatin1StringView("lnk"), Qt::CaseInsensitive) !=
+            0) {
+      continue;
+    }
+#endif
     if (filter.isEmpty()) {
       results.append(SearchResult{MakePathItem(info),
                                   info.isDir() ? 100 : 50,

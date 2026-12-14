@@ -43,6 +43,10 @@ TEST(PathBrowserTest, BrowsesAndFiltersTemporaryDirectory) {
   EXPECT_EQ(all[1].item.title, "notes.txt");
   EXPECT_EQ(all[1].item.kind, ItemKind::kFile);
   EXPECT_EQ(all[1].item.id, "file:" + all[1].item.target);
+  EXPECT_TRUE(all[1].item.supports_tab_chain);
+  ASSERT_GE(all[1].item.actions.size(), 2);
+  EXPECT_EQ(all[1].item.actions[1].id, "reveal_file");
+  EXPECT_EQ(all[1].item.actions[1].label, "Open Containing Folder");
 
   auto filtered = BrowsePathQuery(temp.path() + "/not");
   ASSERT_EQ(filtered.size(), 1);

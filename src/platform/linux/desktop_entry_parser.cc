@@ -376,7 +376,7 @@ std::optional<CatalogItem> ParseDesktopEntryContent(
   item.copy_text = file_path.toString();
   item.kind = ItemKind::kApplication;
   item.supports_tab_chain = true;
-  item.tab_placeholder = "Arguments for " + item.title + "...";
+  item.tab_placeholder = QStringLiteral("Action or arguments...");
   item.actions = {
       {"launch", "Launch Application", "Enter", false, {}},
   };
