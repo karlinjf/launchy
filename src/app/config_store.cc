@@ -141,6 +141,10 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
   if (obj.contains("show_preview_pane")) {
     config.show_preview_pane = obj.value("show_preview_pane").toBool(true);
   }
+  if (obj.contains("index_applications")) {
+    config.index_applications =
+        obj.value("index_applications").toBool(true);
+  }
   if (obj.contains("index_bookmarks")) {
     config.index_bookmarks = obj.value("index_bookmarks").toBool(true);
   }
@@ -253,6 +257,7 @@ bool ConfigStore::Save(const AppConfig& config) {
   obj.insert("hide_on_focus_lost", config.hide_on_focus_lost);
   obj.insert("remember_last_query", config.remember_last_query);
   obj.insert("show_preview_pane", config.show_preview_pane);
+  obj.insert("index_applications", config.index_applications);
   obj.insert("index_bookmarks", config.index_bookmarks);
   obj.insert("index_recent_files", config.index_recent_files);
   obj.insert("start_on_login", config.start_on_login);

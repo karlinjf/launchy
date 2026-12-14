@@ -588,10 +588,15 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   pages_->addWidget(window_scroll);
 
   // --- Page 2: Catalog ---
-  auto* catalog_page = new QWidget(pages_);
+  auto* catalog_scroll = new QScrollArea(pages_);
+  catalog_scroll->setFrameShape(QFrame::NoFrame);
+  catalog_scroll->setWidgetResizable(true);
+  catalog_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+  auto* catalog_page = new QWidget(catalog_scroll);
   catalog_page->setObjectName(QStringLiteral("pageContent"));
   auto* cat_layout = new QVBoxLayout(catalog_page);
-  cat_layout->setContentsMargins(28, 24, 28, 20);
+  cat_layout->setContentsMargins(28, 24, 28, 24);
   cat_layout->setSpacing(14);
 
   auto* cat_hdr_row = new QHBoxLayout();
@@ -617,7 +622,7 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
 
   auto* dirs_card = new QFrame(catalog_page);
   dirs_card->setObjectName(QStringLiteral("tableCard"));
-  dirs_card->setMinimumHeight(140);
+  dirs_card->setMinimumHeight(160);
   auto* dirs_card_layout = new QVBoxLayout(dirs_card);
   dirs_card_layout->setContentsMargins(1, 1, 1, 1);
   dirs_card_layout->setSpacing(0);
@@ -698,6 +703,19 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   sources_layout->setContentsMargins(0, 0, 0, 0);
   sources_layout->setSpacing(0);
 
+  apps_toggle_ = new ToggleSwitch(sources_card);
+  apps_toggle_->setChecked(config.index_applications);
+  toggles_.append(apps_toggle_);
+  sources_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Installed applications"),
+#ifdef Q_OS_WIN
+      QStringLiteral("Automatically index Start Menu shortcuts and installed apps"),
+#else
+      QStringLiteral("Automatically index XDG, Flatpak, and Snap desktop apps"),
+#endif
+      apps_toggle_, sources_card));
+  sources_layout->addWidget(MakeCardDivider(sources_card));
+
   bookmarks_toggle_ = new ToggleSwitch(sources_card);
   bookmarks_toggle_->setChecked(config.index_bookmarks);
   toggles_.append(bookmarks_toggle_);
@@ -717,15 +735,8 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
 
   cat_layout->addWidget(sources_card);
 
-  auto* cat_note = new QLabel(
-      QStringLiteral("Installed applications (XDG, Flatpak, and Snap .desktop "
-                     "entries) are indexed automatically."),
-      catalog_page);
-  cat_note->setObjectName(QStringLiteral("hintLabel"));
-  cat_note->setWordWrap(true);
-  cat_layout->addWidget(cat_note);
-
-  pages_->addWidget(catalog_page);
+  catalog_scroll->setWidget(catalog_page);
+  pages_->addWidget(catalog_scroll);
 
   // --- Page 3: Quicklinks ---
   auto* ql_page = new QWidget(pages_);
@@ -1370,6 +1381,7 @@ AppConfig SettingsDialog::BuildUpdatedConfig() const {
   out.hide_on_focus_lost = hide_focus_toggle_->isChecked();
   out.remember_last_query = remember_query_toggle_->isChecked();
   out.show_preview_pane = preview_toggle_->isChecked();
+  out.index_applications = apps_toggle_->isChecked();
   out.index_bookmarks = bookmarks_toggle_->isChecked();
   out.index_recent_files = recent_toggle_->isChecked();
   out.enable_clipboard_history = clipboard_toggle_->isChecked();

@@ -102,6 +102,7 @@ class SettingsDialog : public QDialog {
   ToggleSwitch* preview_toggle_ = nullptr;
   ToggleSwitch* clipboard_toggle_ = nullptr;
   NumberStepper* clipboard_limit_stepper_ = nullptr;
+  ToggleSwitch* apps_toggle_ = nullptr;
   ToggleSwitch* bookmarks_toggle_ = nullptr;
   ToggleSwitch* recent_toggle_ = nullptr;
   ToggleSwitch* center_horiz_toggle_ = nullptr;

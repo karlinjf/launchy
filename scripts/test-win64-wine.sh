@@ -471,6 +471,28 @@ PY
     check_scan_mode "Files & Folders" "true" "false" "[]" "files=6"
     echo "[wine-test] PASS: Catalog scan modes (Folders only, Files only, Files & Folders)"
 
+    apps_on_out="$(wine64 "${INSTALL_WIN_EXE}" --scan-stats 2>/dev/null | tr -d "\r")"
+    wineserver -w
+    if ! grep -Fq "apps=1" <<<"${apps_on_out}"; then
+      echo "[wine-test] FAIL: expected apps=1 when index_applications=true, got: ${apps_on_out}" >&2
+      exit 1
+    fi
+
+    python3 - "${CFG_PATH}" <<\PY
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["index_applications"] = False
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+    apps_off_out="$(wine64 "${INSTALL_WIN_EXE}" --scan-stats 2>/dev/null | tr -d "\r")"
+    wineserver -w
+    if ! grep -Fq "apps=0 files=6" <<<"${apps_off_out}"; then
+      echo "[wine-test] FAIL: expected apps=0 files=6 when index_applications=false, got: ${apps_off_out}" >&2
+      exit 1
+    fi
+    echo "[wine-test] PASS: Auto-indexing toggle (index_applications true -> apps=1, false -> apps=0)"
+
     # ------------------------------------------------------------------
     # 5. Silent NSIS uninstall
     # ------------------------------------------------------------------

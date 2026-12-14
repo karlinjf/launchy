@@ -401,9 +401,11 @@ void LauncherWindow::SyncWatchPaths() {
     watcher_.removePaths(existing_files);
   }
 
-  for (const QString& dir : platform_->GetApplicationWatchDirectories()) {
-    if (QFileInfo::exists(dir)) {
-      watcher_.addPath(dir);
+  if (config_.index_applications) {
+    for (const QString& dir : platform_->GetApplicationWatchDirectories()) {
+      if (QFileInfo::exists(dir)) {
+        watcher_.addPath(dir);
+      }
     }
   }
   for (const CatalogDirectory& spec : config_.catalog_directories) {
@@ -787,7 +789,9 @@ void LauncherWindow::StartAsyncCatalogScan() {
       return QThread::currentThread()->isInterruptionRequested();
     };
     if (interrupted()) return;
-    results->apps = raw_platform->ScanApplications();
+    results->apps = config_copy.index_applications
+                        ? raw_platform->ScanApplications()
+                        : QList<CatalogItem>{};
     if (interrupted()) return;
     results->files =
         raw_platform->ScanUserCatalog(config_copy.catalog_directories, 4000);

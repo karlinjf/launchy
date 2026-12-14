@@ -62,10 +62,16 @@ int main(int argc, char* argv[]) {
 #else
       launchy::LinuxPlatform platform;
 #endif
-      const auto apps = platform.ScanApplications();
+      const auto apps = config.index_applications
+                            ? platform.ScanApplications()
+                            : QList<launchy::CatalogItem>{};
       const auto files = platform.ScanUserCatalog(config.catalog_directories);
-      const auto recent = platform.ScanRecentFiles();
-      const auto bookmarks = platform.ScanBookmarks();
+      const auto recent = config.index_recent_files
+                              ? platform.ScanRecentFiles()
+                              : QList<launchy::CatalogItem>{};
+      const auto bookmarks = config.index_bookmarks
+                                 ? platform.ScanBookmarks()
+                                 : QList<launchy::CatalogItem>{};
       std::printf("apps=%lld files=%lld recent=%lld bookmarks=%lld\n",
                   static_cast<long long>(apps.size()),
                   static_cast<long long>(files.size()),
