@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(launchy VERSION 3.0.5 LANGUAGES CXX)
+project(launchy VERSION 3.0.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,7 @@ add_library(launchy_core STATIC
   src/core/fuzzy_matcher.cc
   src/core/path_browser.cc
   src/core/quicklinks.cc
+  src/core/runner_commands.cc
   src/core/search_engine.cc
   src/core/time_date.cc
   src/core/window_position.cc
@@ -129,6 +130,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     tests/quicklinks_test.cc
     tests/recent_files_parser_test.cc
     tests/result_model_test.cc
+    tests/runner_commands_test.cc
     tests/search_engine_test.cc
     tests/time_date_test.cc
     tests/window_position_test.cc

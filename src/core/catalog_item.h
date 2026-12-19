@@ -14,6 +14,7 @@ enum class ItemKind {
   kDirectory,
   kInstantAnswer,
   kQuicklink,
+  kRunner,
   kWebSearch,
   kUrl,
   kBookmark,

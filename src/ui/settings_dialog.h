@@ -80,12 +80,19 @@ class SettingsDialog : public QDialog {
   void OnAddQuicklink();
   void OnRemoveQuicklink();
   void OnRestoreDefaultQuicklinks();
+  void OnAddRunner();
+  void OnBrowseRunner();
+  void OnRemoveRunner();
+  void OnRestoreDefaultRunners();
 
  private:
   void ApplyTheme(bool dark_mode);
   void AppendDirectoryRow(const CatalogDirectory& dir);
   void UpdateDirectoryRowExtensionsState(int row, bool dirs_only);
   void PopulateQuicklinksTable(const QList<Quicklink>& links);
+  void PopulateRunnerTable(const QList<RunnerCommand>& cmds);
+  void AppendRunnerRow(const QString& keyword, const QString& program,
+                       const QString& arguments, bool edit_keyword);
   void RefreshFallbackCombo(const QString& preferred_id = QString());
 
   AppConfig base_config_;
@@ -119,6 +126,9 @@ class SettingsDialog : public QDialog {
   QTableWidget* quicklinks_table_ = nullptr;
   QComboBox* fallback_combo_ = nullptr;
   QPushButton* remove_ql_btn_ = nullptr;
+
+  QTableWidget* runner_table_ = nullptr;
+  QPushButton* remove_runner_btn_ = nullptr;
 };
 
 }  // namespace launchy

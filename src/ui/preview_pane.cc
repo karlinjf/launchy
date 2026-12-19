@@ -13,8 +13,10 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QImageReader>
+#include <QMetaObject>
 #include <QMimeDatabase>
 #include <QPainter>
+#include <QThreadPool>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
@@ -129,10 +131,71 @@ bool ReadSafeTextSnippet(const QString& path, qint64 max_file_size,
 #endif
 }
 
+struct FilePreviewData {
+  bool valid_meta = false;
+  bool is_dir = false;
+  qint64 size = 0;
+  QString modified;
+  QImage image;
+  QString snippet;
+};
+
+FilePreviewData ReadFilePreviewSync(const QString& target,
+                                    bool hint_is_dir) {
+  FilePreviewData out;
+  QFileInfo info(target);
+  out.is_dir = info.exists() ? info.isDir() : hint_is_dir;
+  out.valid_meta = info.exists();
+  if (out.valid_meta) {
+    if (!out.is_dir) {
+      out.size = info.size();
+    }
+    out.modified = info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+  }
+
+  const QString ext = info.suffix().toLower();
+  if (!info.isSymLink() && info.isFile() && IsSafeRegularFile(target)) {
+    if (info.size() <= 10LL * 1024 * 1024 && IsImageSuffix(ext)) {
+      QImageReader reader(target);
+      reader.setAutoTransform(true);
+      const QSize orig = reader.size();
+      if (orig.isValid() && orig.width() > 0 && orig.height() > 0 &&
+          orig.width() <= 4096 && orig.height() <= 4096) {
+        QSize scaled = orig;
+        scaled.scale(240, 130, Qt::KeepAspectRatio);
+        reader.setScaledSize(scaled);
+        QImage img = reader.read();
+        if (!img.isNull()) {
+          out.image = std::move(img);
+        }
+      }
+    } else if (IsTextSnippetSuffix(ext) && info.size() <= 512 * 1024) {
+      QByteArray raw;
+      if (ReadSafeTextSnippet(target, 512 * 1024, 2048, &raw) &&
+          !raw.contains('\0')) {
+        const QString snippet = QString::fromUtf8(raw).trimmed();
+        if (!snippet.isEmpty()) {
+          QStringList lines = snippet.split('\n');
+          if (lines.size() > 8) {
+            lines = lines.mid(0, 8);
+            lines.append(QStringLiteral("…"));
+          }
+          out.snippet = lines.join('\n');
+        }
+      }
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 PreviewPane::PreviewPane(IconCache* icon_cache, QWidget* parent)
     : QWidget(parent), icon_cache_(icon_cache), palette_(MakeDarkPalette()) {
+  debounce_timer_.setSingleShot(true);
+  debounce_timer_.setInterval(80);
+  connect(&debounce_timer_, &QTimer::timeout, this,
+          &PreviewPane::StartAsyncFilePreview);
   setFixedWidth(280);
 
   auto* layout = new QVBoxLayout(this);
@@ -184,6 +247,80 @@ PreviewPane::PreviewPane(IconCache* icon_cache, QWidget* parent)
   SetPalette(palette_);
 }
 
+PreviewPane::~PreviewPane() {
+  alive_->store(false);
+  debounce_timer_.stop();
+}
+
+void PreviewPane::RefreshIcon() {
+  if (!current_result_.has_value() || showing_rich_preview_) {
+    return;
+  }
+  const CatalogItem& item = current_result_->item;
+  const int icon_size =
+      (item.kind == ItemKind::kInstantAnswer || item.kind == ItemKind::kEmoji)
+          ? 64
+          : 56;
+  hero_visual_->setPixmap(
+      icon_cache_->GetPixmap(item.icon_name, item.title, icon_size));
+}
+
+void PreviewPane::UpdateFileMetaLabel(const QString& type_comment,
+                                      const QString& size_str,
+                                      const QString& modified_str,
+                                      const QString& path) {
+  QStringList meta_lines;
+  auto add_meta = [&](const QString& key, const QString& val) {
+    if (val.isEmpty()) return;
+    meta_lines << QString("<b>%1:</b> %2")
+                      .arg(key.toHtmlEscaped(), val.toHtmlEscaped());
+  };
+  add_meta(QStringLiteral("Type"), type_comment);
+  add_meta(QStringLiteral("Size"), size_str);
+  add_meta(QStringLiteral("Modified"), modified_str);
+  add_meta(QStringLiteral("Path"), path);
+  meta_label_->setText(meta_lines.join(QStringLiteral("<br>")));
+}
+
+void PreviewPane::StartAsyncFilePreview() {
+  if (pending_target_.isEmpty()) return;
+  const uint64_t gen = preview_gen_;
+  const QString target = pending_target_;
+  const bool is_dir = pending_is_dir_;
+  const QString type_comment = pending_type_;
+  std::shared_ptr<std::atomic<bool>> alive = alive_;
+
+  QThreadPool::globalInstance()->start(
+      [this, alive, gen, target, is_dir, type_comment]() {
+        if (!alive->load()) return;
+        FilePreviewData data = ReadFilePreviewSync(target, is_dir);
+        QMetaObject::invokeMethod(
+            this,
+            [this, alive, gen, target, type_comment,
+             data = std::move(data)]() mutable {
+              if (!alive->load() || gen != preview_gen_) return;
+              if (!data.image.isNull()) {
+                hero_visual_->setPixmap(QPixmap::fromImage(data.image));
+                hero_visual_->show();
+                text_snippet_->hide();
+                showing_rich_preview_ = true;
+              } else if (!data.snippet.isEmpty()) {
+                text_snippet_->setText(data.snippet);
+                text_snippet_->show();
+                hero_visual_->hide();
+                showing_rich_preview_ = true;
+              }
+              if (data.valid_meta) {
+                UpdateFileMetaLabel(
+                    type_comment,
+                    !data.is_dir ? FormatBytes(data.size) : QString(),
+                    data.modified, target);
+              }
+            },
+            Qt::QueuedConnection);
+      });
+}
+
 void PreviewPane::SetPalette(const ThemePalette& palette) {
   palette_ = palette;
   title_label_->setStyleSheet(
@@ -216,11 +353,16 @@ void PreviewPane::paintEvent(QPaintEvent* /*ev*/) {
 }
 
 void PreviewPane::SetResult(const SearchResult* result) {
+  ++preview_gen_;
+  debounce_timer_.stop();
+  showing_rich_preview_ = false;
+  pending_target_.clear();
   text_snippet_->hide();
   hero_visual_->show();
   warning_label_->hide();
 
   if (!result) {
+    current_result_.reset();
     hero_visual_->clear();
     title_label_->clear();
     subtitle_label_->clear();
@@ -228,6 +370,7 @@ void PreviewPane::SetResult(const SearchResult* result) {
     return;
   }
 
+  current_result_ = *result;
   const CatalogItem& item = result->item;
   title_label_->setText(item.title);
   subtitle_label_->setText(item.subtitle);
@@ -263,69 +406,33 @@ void PreviewPane::SetResult(const SearchResult* result) {
           .arg(Rgba(palette_.text_primary)));
 
   if (item.kind == ItemKind::kFile || item.kind == ItemKind::kDirectory) {
-    QFileInfo info(item.target);
-    const QString ext = info.suffix().toLower();
-    bool rendered_rich = false;
+    const bool is_dir = (item.kind == ItemKind::kDirectory);
+    hero_visual_->setPixmap(
+        icon_cache_->GetPixmap(item.icon_name, item.title, 56));
 
-    if (!info.isSymLink() && info.isFile() && IsSafeRegularFile(item.target)) {
-      if (info.size() <= 10LL * 1024 * 1024 && IsImageSuffix(ext)) {
-        QImageReader reader(item.target);
-        reader.setAutoTransform(true);
-        QSize orig = reader.size();
-        if (orig.isValid() && orig.width() > 0 && orig.height() > 0 &&
-            orig.width() <= 4096 && orig.height() <= 4096) {
-          QSize scaled = orig;
-          scaled.scale(240, 130, Qt::KeepAspectRatio);
-          reader.setScaledSize(scaled);
-          QPixmap pm = QPixmap::fromImageReader(&reader);
-          if (!pm.isNull()) {
-            hero_visual_->setPixmap(pm);
-            rendered_rich = true;
-          }
-        }
-      } else if (IsTextSnippetSuffix(ext) && info.size() <= 512 * 1024) {
-        QByteArray raw;
-        if (ReadSafeTextSnippet(item.target, 512 * 1024, 2048, &raw) &&
-            !raw.contains('\0')) {
-          QString snippet = QString::fromUtf8(raw).trimmed();
-          if (!snippet.isEmpty()) {
-            QStringList lines = snippet.split('\n');
-            if (lines.size() > 8) {
-              lines = lines.mid(0, 8);
-              lines.append("…");
-            }
-            text_snippet_->setText(lines.join('\n'));
-            text_snippet_->show();
-            hero_visual_->hide();
-            rendered_rich = true;
-          }
-        }
-      }
-    }
+    static const QMimeDatabase db;
+    const QString type_comment =
+        is_dir ? QStringLiteral("Folder")
+               : db.mimeTypeForFile(item.target, QMimeDatabase::MatchExtension)
+                     .comment();
+    UpdateFileMetaLabel(type_comment, QString(), QString(), item.target);
 
-    if (!rendered_rich) {
-      hero_visual_->setPixmap(
-          icon_cache_->GetPixmap(item.icon_name, item.title, 56));
-    }
-
-    QMimeDatabase db;
-    add_meta("Type", info.isDir()
-                         ? QStringLiteral("Folder")
-                         : db.mimeTypeForFile(item.target,
-                                              QMimeDatabase::MatchExtension)
-                               .comment());
-    if (!info.isDir() && info.exists()) {
-      add_meta("Size", FormatBytes(info.size()));
-    }
-    if (info.exists()) {
-      add_meta("Modified", info.lastModified().toString("yyyy-MM-dd HH:mm"));
-    }
-    add_meta("Path", item.target);
+    pending_target_ = item.target;
+    pending_is_dir_ = is_dir;
+    pending_type_ = type_comment;
+    debounce_timer_.start();
+    return;
   } else if (item.kind == ItemKind::kApplication) {
     hero_visual_->setPixmap(
         icon_cache_->GetPixmap(item.icon_name, item.title, 56));
     add_meta("Command", item.exec_argv.join(' '));
     add_meta("Desktop File", item.target);
+  } else if (item.kind == ItemKind::kRunner) {
+    hero_visual_->setPixmap(
+        icon_cache_->GetPixmap(item.icon_name, item.title, 56));
+    add_meta("Keyword", item.keywords);
+    add_meta("Program", item.target);
+    add_meta("Command", item.exec_argv.join(' '));
   } else if (item.kind == ItemKind::kBookmark || item.kind == ItemKind::kUrl ||
              item.kind == ItemKind::kWebSearch ||
              item.kind == ItemKind::kQuicklink) {

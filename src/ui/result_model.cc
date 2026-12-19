@@ -15,6 +15,8 @@ QString BadgeForKind(ItemKind kind) {
       return QStringLiteral("Enter to copy");
     case ItemKind::kQuicklink:
       return QStringLiteral("Tab ▸");
+    case ItemKind::kRunner:
+      return QStringLiteral("Runner");
     case ItemKind::kWebSearch:
       return QStringLiteral("Web");
     case ItemKind::kUrl:

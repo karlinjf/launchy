@@ -479,6 +479,60 @@ TEST(SearchEngineTest, TabChainingListsAndFiltersActionsForFilesAndApps) {
   EXPECT_EQ(linux_chained[1].item.title, "Reveal .desktop File");
   EXPECT_EQ(linux_chained[2].item.title, "Copy .desktop Path");
   EXPECT_EQ(linux_chained[3].item.title, "Launch Application");
+
+  // Windows .lnk shortcuts rank "Open Containing Folder" first and "Open
+  // Shortcut Folder" second, and allow filtering to Shortcut Folder.
+  CatalogItem win_lnk = MakeApp("app:c:/start/cmd.lnk", "Command Prompt");
+  win_lnk.actions = {
+      {"launch", "Open", "Enter", false},
+      {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false},
+      {"reveal_desktop", "Open Containing Folder", "Ctrl+Enter", false},
+      {"reveal_shortcut", "Open Shortcut Folder", "", false},
+      {"copy_target", "Copy Path", "Ctrl+C", false},
+  };
+  auto win_chained = engine.Search(u"", win_lnk, false, 1000);
+  ASSERT_EQ(win_chained.size(), 5);
+  EXPECT_EQ(win_chained[0].item.title, "Open Containing Folder");
+  EXPECT_EQ(win_chained[0].item.actions[0].id, "reveal_desktop");
+  EXPECT_EQ(win_chained[1].item.title, "Open Shortcut Folder");
+  EXPECT_EQ(win_chained[1].item.actions[0].id, "reveal_shortcut");
+
+  auto shortcut_filter = engine.Search(u"short", win_lnk, false, 1000);
+  ASSERT_FALSE(shortcut_filter.isEmpty());
+  EXPECT_EQ(shortcut_filter[0].item.title, "Open Shortcut Folder");
+  EXPECT_EQ(shortcut_filter[0].item.actions[0].id, "reveal_shortcut");
+}
+
+TEST(SearchEngineTest, RunnerCommandsSupportSpaceArgsAndTabChaining) {
+  SearchEngine engine;
+  engine.SetRunnerCommands({
+      {"runner:ping", "ping", "ping", "/bin/ping", "-c 2 $$"},
+      {"runner:status", "status", "status", "/usr/bin/uptime", "-p"},
+  });
+
+  auto direct = engine.Search(u"ping 8.8.8.8", std::nullopt, false, 1000);
+  ASSERT_FALSE(direct.isEmpty());
+  EXPECT_EQ(direct[0].item.kind, ItemKind::kRunner);
+  EXPECT_EQ(direct[0].section, "Runner");
+  EXPECT_EQ(direct[0].item.exec_argv,
+            (QStringList{"/bin/ping", "-c", "2", "8.8.8.8"}));
+
+  auto kw_match = engine.Search(u"ping", std::nullopt, false, 1000);
+  ASSERT_FALSE(kw_match.isEmpty());
+  EXPECT_EQ(kw_match[0].item.kind, ItemKind::kRunner);
+  EXPECT_EQ(kw_match[0].item.actions[0].id, "chain");
+
+  auto chained = engine.Search(u"1.1.1.1", kw_match[0].item, false, 1000);
+  ASSERT_EQ(chained.size(), 1);
+  EXPECT_EQ(chained[0].item.exec_argv,
+            (QStringList{"/bin/ping", "-c", "2", "1.1.1.1"}));
+
+  auto no_arg_match = engine.Search(u"status", std::nullopt, false, 1000);
+  ASSERT_FALSE(no_arg_match.isEmpty());
+  EXPECT_EQ(no_arg_match[0].item.kind, ItemKind::kRunner);
+  EXPECT_EQ(no_arg_match[0].item.actions[0].id, "launch");
+  EXPECT_EQ(no_arg_match[0].item.exec_argv,
+            (QStringList{"/usr/bin/uptime", "-p"}));
 }
 
 }  // namespace

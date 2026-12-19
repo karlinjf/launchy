@@ -54,11 +54,31 @@ CatalogItem MakePathItem(const QFileInfo& info) {
                                 : QStringLiteral("Action...");
   item.actions = {
       {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
-      {"copy_path", "Copy Path", "Ctrl+C", false},
-      {"open_terminal", "Open in Terminal", "", false},
-      {"move_to_trash", "Move to Trash", "", true},
   };
+#ifdef Q_OS_WIN
+  if (!is_dir) {
+    const QString ext = info.suffix().toLower();
+    if (ext == QLatin1StringView("lnk") || ext == QLatin1StringView("exe") ||
+        ext == QLatin1StringView("bat") || ext == QLatin1StringView("cmd") ||
+        ext == QLatin1StringView("com") || ext == QLatin1StringView("msi") ||
+        ext == QLatin1StringView("msc") || ext == QLatin1StringView("ps1")) {
+      item.actions.append(
+          {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
+    }
+  }
+#endif
+  item.actions.append(
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false});
+#ifdef Q_OS_WIN
+  if (!is_dir &&
+      info.suffix().compare(QLatin1StringView("lnk"), Qt::CaseInsensitive) ==
+          0) {
+    item.actions.append({"reveal_shortcut", "Open Shortcut Folder", "", false});
+  }
+#endif
+  item.actions.append({"copy_path", "Copy Path", "Ctrl+C", false});
+  item.actions.append({"open_terminal", "Open in Terminal", "", false});
+  item.actions.append({"move_to_trash", "Move to Trash", "", true});
   return item;
 }
 

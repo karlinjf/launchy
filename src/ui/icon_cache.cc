@@ -12,11 +12,12 @@
 // clang-format off
 #include <windows.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 // clang-format on
 #include <QDir>
-#include <QFileIconProvider>
 #include <QImage>
+#include <QMetaObject>
 #else
 #include <sys/stat.h>
 #endif
@@ -32,6 +33,8 @@
 
 namespace launchy {
 namespace {
+
+constexpr int kAsyncIconBaseSizePx = 64;
 
 QPixmap DrawBadge(int size, const QColor& bg, const QColor& fg,
                   const QString& label) {
@@ -56,6 +59,12 @@ QPixmap DrawBadge(int size, const QColor& bg, const QColor& fg,
   return pm;
 }
 
+QPixmap DrawFallbackBadge(const QString& fallback_title, int size_px) {
+  QString initial = fallback_title.trimmed().left(1).toUpper();
+  if (initial.isEmpty()) initial = QStringLiteral("L");
+  return DrawBadge(size_px, QColor(75, 85, 99, 220), Qt::white, initial);
+}
+
 bool IsSafeAbsoluteIconFile(const QString& path, const QFileInfo& info) {
   if (!info.isAbsolute() || !info.isFile() || info.isSymLink() ||
       info.size() <= 0 || info.size() > (2LL * 1024 * 1024)) {
@@ -74,6 +83,12 @@ bool IsSafeAbsoluteIconFile(const QString& path, const QFileInfo& info) {
 }
 
 #ifdef Q_OS_WIN
+bool IsAsyncWindowsIconName(const QString& name) {
+  return name.startsWith(QLatin1StringView("uwp:")) ||
+         name.startsWith(QLatin1StringView("mime:")) ||
+         QDir::isAbsolutePath(name);
+}
+
 QImage ImageFromShellHBitmap(HBITMAP hbm) {
   BITMAP bm{};
   if (::GetObjectW(hbm, sizeof(bm), &bm) == sizeof(bm) && bm.bmWidth > 0 &&
@@ -112,64 +127,167 @@ QImage ImageFromShellHBitmap(HBITMAP hbm) {
   return QImage::fromHBITMAP(hbm);
 }
 
-QPixmap LoadShellItemPixmap(const QString& parsing_name, int size_px) {
+QImage LoadShellItemImage(const QString& parsing_name, int size_px,
+                          SIIGBF primary_flags, bool allow_resize_fallback) {
   if (parsing_name.isEmpty()) return {};
-  const HRESULT hr_co = ::CoInitializeEx(
-      nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
   IShellItemImageFactory* factory = nullptr;
   const std::wstring wname = parsing_name.toStdWString();
   HRESULT hr = ::SHCreateItemFromParsingName(wname.c_str(), nullptr,
                                             IID_PPV_ARGS(&factory));
-  QPixmap result;
+  QImage result;
   if (SUCCEEDED(hr) && factory) {
     HBITMAP hbm = nullptr;
     const SIZE sz{size_px, size_px};
-    hr = factory->GetImage(sz, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK, &hbm);
-    if (FAILED(hr) || !hbm) {
+    hr = factory->GetImage(sz, primary_flags, &hbm);
+    if ((FAILED(hr) || !hbm) && allow_resize_fallback) {
       hr = factory->GetImage(sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hbm);
     }
     if (SUCCEEDED(hr) && hbm) {
-      const QImage img = ImageFromShellHBitmap(hbm);
+      result = ImageFromShellHBitmap(hbm);
       ::DeleteObject(hbm);
-      if (!img.isNull()) {
-        QPixmap pm = QPixmap::fromImage(img);
-        if (pm.width() != size_px || pm.height() != size_px) {
-          pm = pm.scaled(size_px, size_px, Qt::KeepAspectRatio,
-                         Qt::SmoothTransformation);
-        }
-        result = pm;
-      }
     }
     factory->Release();
   }
+  return result;
+}
+
+QImage LoadWindowsIconImage(const QString& name, int size_px) {
+  const HRESULT hr_co = ::CoInitializeEx(
+      nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  QImage img;
+
+  if (name.startsWith(QLatin1StringView("uwp:"))) {
+    img = LoadShellItemImage(QStringLiteral("shell:AppsFolder\\") + name.mid(4),
+                             size_px, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK,
+                             true);
+  } else if (name.startsWith(QLatin1StringView("mime:"))) {
+    const QString path = name.mid(5);
+    const QString native = QDir::toNativeSeparators(path);
+    img = LoadShellItemImage(native, size_px,
+                             SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, false);
+    if (img.isNull()) {
+      SHFILEINFOW sfi{};
+      const std::wstring wpath = native.toStdWString();
+      if (::SHGetFileInfoW(wpath.c_str(), 0, &sfi, sizeof(sfi),
+                           SHGFI_ICON | SHGFI_LARGEICON) &&
+          sfi.hIcon) {
+        img = QImage::fromHICON(sfi.hIcon);
+        ::DestroyIcon(sfi.hIcon);
+      }
+    }
+  } else if (QDir::isAbsolutePath(name)) {
+    const QFileInfo info(name);
+    if (IsSafeAbsoluteIconFile(name, info)) {
+      img = QImage(name);
+    }
+  }
+
   if (SUCCEEDED(hr_co)) {
     ::CoUninitialize();
   }
-  return result;
+
+  if (!img.isNull() && (img.width() != size_px || img.height() != size_px)) {
+    img = img.scaled(size_px, size_px, Qt::KeepAspectRatio,
+                     Qt::SmoothTransformation);
+  }
+  return img;
 }
 #endif
 
 }  // namespace
 
+IconCache::IconCache(QObject* parent) : QObject(parent) {
+  icon_pool_.setMaxThreadCount(2);
+  emit_timer_.setSingleShot(true);
+  emit_timer_.setInterval(16);
+  connect(&emit_timer_, &QTimer::timeout, this, &IconCache::IconLoaded);
+}
+
+IconCache::~IconCache() {
+  alive_->store(false);
+  emit_timer_.stop();
+  icon_pool_.clear();
+}
+
 QPixmap IconCache::GetPixmap(const QString& icon_name,
                              const QString& fallback_title, int size_px) {
-  QString key = icon_name + "|" +
-                (icon_name.isEmpty() ? fallback_title : QString()) + "@" +
-                QString::number(size_px);
-  auto it = cache_.constFind(key);
-  if (it != cache_.constEnd()) {
+  const QString key = icon_name + "|" +
+                      (icon_name.isEmpty() ? fallback_title : QString()) + "@" +
+                      QString::number(size_px);
+  auto it = scaled_cache_.constFind(key);
+  if (it != scaled_cache_.constEnd()) {
     return *it;
   }
 
-  if (cache_.size() > 768) {
-    cache_.clear();
+#ifdef Q_OS_WIN
+  if (IsAsyncWindowsIconName(icon_name)) {
+    auto bit = base_cache_.constFind(icon_name);
+    if (bit != base_cache_.constEnd()) {
+      QPixmap pm;
+      if (!bit->isNull()) {
+        pm = (bit->width() == size_px && bit->height() == size_px)
+                 ? *bit
+                 : bit->scaled(size_px, size_px, Qt::KeepAspectRatio,
+                               Qt::SmoothTransformation);
+      } else {
+        pm = DrawFallbackBadge(fallback_title, size_px);
+      }
+      if (scaled_cache_.size() > 1024) {
+        scaled_cache_.clear();
+      }
+      scaled_cache_.insert(key, pm);
+      return pm;
+    }
+
+    EnqueueAsyncLoad(icon_name);
+    return DrawFallbackBadge(fallback_title, size_px);
+  }
+#endif
+
+  if (scaled_cache_.size() > 1024) {
+    scaled_cache_.clear();
   }
   QPixmap pm = RenderIcon(icon_name, fallback_title, size_px);
-  cache_.insert(key, pm);
+  scaled_cache_.insert(key, pm);
   return pm;
 }
 
-void IconCache::Clear() { cache_.clear(); }
+void IconCache::EnqueueAsyncLoad(const QString& icon_name) {
+#ifdef Q_OS_WIN
+  if (in_flight_.contains(icon_name)) {
+    return;
+  }
+  in_flight_.insert(icon_name);
+  std::shared_ptr<std::atomic<bool>> alive = alive_;
+  icon_pool_.start([this, alive, icon_name]() {
+    if (!alive->load()) return;
+    const QImage img = LoadWindowsIconImage(icon_name, kAsyncIconBaseSizePx);
+    QMetaObject::invokeMethod(
+        this,
+        [this, alive, icon_name, img]() {
+          if (!alive->load()) return;
+          in_flight_.remove(icon_name);
+          if (base_cache_.size() > 2048) {
+            base_cache_.clear();
+            scaled_cache_.clear();
+          }
+          base_cache_.insert(icon_name, img.isNull() ? QPixmap()
+                                                     : QPixmap::fromImage(img));
+          if (!emit_timer_.isActive()) {
+            emit_timer_.start();
+          }
+        },
+        Qt::QueuedConnection);
+  });
+#else
+  (void)icon_name;
+#endif
+}
+
+void IconCache::Clear() {
+  base_cache_.clear();
+  scaled_cache_.clear();
+}
 
 QPixmap IconCache::RenderIcon(const QString& name,
                               const QString& fallback_title,
@@ -190,31 +308,10 @@ QPixmap IconCache::RenderIcon(const QString& name,
     return pm;
   }
 
-  if (name.startsWith("uwp:")) {
-#ifdef Q_OS_WIN
-    QPixmap uwp_pm =
-        LoadShellItemPixmap(QStringLiteral("shell:AppsFolder\\") + name.mid(4),
-                            size_px);
-    if (!uwp_pm.isNull()) return uwp_pm;
-#endif
-  }
-
   if (name.startsWith("mime:")) {
     const QString path = name.mid(5);
     QFileInfo info(path);
 #ifdef Q_OS_WIN
-    if (path.endsWith(QLatin1StringView(".lnk"), Qt::CaseInsensitive) &&
-        !info.exists()) {
-      QPixmap lnk_pm =
-          LoadShellItemPixmap(QDir::toNativeSeparators(path), size_px);
-      if (!lnk_pm.isNull()) return lnk_pm;
-    }
-    QFileIconProvider provider;
-    QIcon win_icon = provider.icon(info);
-    if (!win_icon.isNull()) {
-      QPixmap pm = win_icon.pixmap(size_px, size_px);
-      if (!pm.isNull()) return pm;
-    }
     if (info.isDir()) {
       return DrawBadge(size_px, QColor(59, 130, 246, 200), Qt::white, "DIR");
     }
@@ -228,7 +325,7 @@ QPixmap IconCache::RenderIcon(const QString& name,
       }
       return DrawBadge(size_px, QColor(59, 130, 246, 200), Qt::white, "DIR");
     }
-    QMimeDatabase db;
+    static const QMimeDatabase db;
     QMimeType mime = db.mimeTypeForFile(path, QMimeDatabase::MatchExtension);
     QIcon mime_icon = QIcon::fromTheme(mime.iconName());
     if (mime_icon.isNull()) {
@@ -365,9 +462,7 @@ QPixmap IconCache::RenderIcon(const QString& name,
     }
   }
 
-  QString initial = fallback_title.trimmed().left(1).toUpper();
-  if (initial.isEmpty()) initial = "L";
-  return DrawBadge(size_px, QColor(75, 85, 99, 220), Qt::white, initial);
+  return DrawFallbackBadge(fallback_title, size_px);
 }
 
 }  // namespace launchy

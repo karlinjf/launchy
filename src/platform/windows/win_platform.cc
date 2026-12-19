@@ -72,6 +72,33 @@ bool IsWindowsJunkFileName(const QString& name) {
          name.compare(QLatin1StringView("thumbs.db"), Qt::CaseInsensitive) == 0;
 }
 
+bool IsWindowsElevatableFile(const QFileInfo& info) {
+  const QString ext = info.suffix().toLower();
+  return ext == QLatin1StringView("lnk") || ext == QLatin1StringView("exe") ||
+         ext == QLatin1StringView("bat") || ext == QLatin1StringView("cmd") ||
+         ext == QLatin1StringView("com") || ext == QLatin1StringView("msi") ||
+         ext == QLatin1StringView("msc") || ext == QLatin1StringView("ps1");
+}
+
+QList<ItemAction> BuildWinFileActions(bool is_dir, const QFileInfo& info) {
+  QList<ItemAction> actions;
+  actions.append(
+      {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false});
+  if (!is_dir && IsWindowsElevatableFile(info)) {
+    actions.append(
+        {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
+  }
+  actions.append(
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false});
+  if (!is_dir && IsLnkFile(info)) {
+    actions.append({"reveal_shortcut", "Open Shortcut Folder", "", false});
+  }
+  actions.append({"copy_path", "Copy Path", "Ctrl+C", false});
+  actions.append({"open_terminal", "Open in Terminal", "", false});
+  actions.append({"move_to_trash", "Move to Recycle Bin", "", true});
+  return actions;
+}
+
 QString FileTabPlaceholder(const QString& name, bool is_dir,
                            const QFileInfo& info) {
   if (is_dir) {
@@ -182,13 +209,7 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
         item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
         item.supports_tab_chain = true;
         item.tab_placeholder = FileTabPlaceholder(name, is_dir, info);
-        item.actions = {
-            {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-            {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
-            {"copy_path", "Copy Path", "Ctrl+C", false},
-            {"open_terminal", "Open in Terminal", "", false},
-            {"move_to_trash", "Move to Recycle Bin", "", true},
-        };
+        item.actions = BuildWinFileActions(is_dir, info);
         out->append(std::move(item));
       }
     }
@@ -235,8 +256,8 @@ QString System32BinaryPath(const wchar_t* filename) {
   return QDir::toNativeSeparators(dir + u'/' + QString::fromWCharArray(filename));
 }
 
-bool ShellOpenWithCom(const QString& target, const QString& args,
-                      const QString& workdir) {
+bool ShellExecuteWithCom(const wchar_t* verb, const QString& target,
+                         const QString& args, const QString& workdir) {
   ComInitGuard com;
   if (!com.Ok()) return false;
 
@@ -248,12 +269,17 @@ bool ShellOpenWithCom(const QString& target, const QString& args,
   sei.cbSize = sizeof(sei);
   sei.fMask = 0;
   sei.hwnd = nullptr;
-  sei.lpVerb = L"open";
+  sei.lpVerb = verb;
   sei.lpFile = wtarget.c_str();
   sei.lpParameters = wargs.empty() ? nullptr : wargs.c_str();
   sei.lpDirectory = wdir.empty() ? nullptr : wdir.c_str();
   sei.nShow = SW_SHOWNORMAL;
   return ::ShellExecuteExW(&sei) != FALSE;
+}
+
+bool ShellOpenWithCom(const QString& target, const QString& args,
+                      const QString& workdir) {
+  return ShellExecuteWithCom(L"open", target, args, workdir);
 }
 
 bool ResolveShellLink(const QString& lnk_path, QString* target_out,
@@ -537,9 +563,18 @@ QList<CatalogItem> WinPlatform::ScanApplications() const {
       app.tab_placeholder = QStringLiteral("Action or arguments...");
       app.actions = {
           {"launch", "Open", "Enter", false},
-          {"reveal_desktop", "Open Containing Folder", "Ctrl+Enter", false},
-          {"copy_target", "Copy Path", "Ctrl+C", false},
       };
+      if (IsWindowsElevatableFile(info)) {
+        app.actions.append(
+            {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
+      }
+      app.actions.append(
+          {"reveal_desktop", "Open Containing Folder", "Ctrl+Enter", false});
+      if (IsLnkFile(info)) {
+        app.actions.append(
+            {"reveal_shortcut", "Open Shortcut Folder", "", false});
+      }
+      app.actions.append({"copy_target", "Copy Path", "Ctrl+C", false});
       items.append(std::move(app));
     }
   }
@@ -596,13 +631,7 @@ QList<CatalogItem> WinPlatform::ScanRecentFiles(int max_items) const {
     item.supports_tab_chain = true;
     item.tab_placeholder =
         FileTabPlaceholder(item.title, is_dir, target_info);
-    item.actions = {
-        {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-        {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
-        {"copy_path", "Copy Path", "Ctrl+C", false},
-        {"open_terminal", "Open in Terminal", "", false},
-        {"move_to_trash", "Move to Recycle Bin", "", true},
-    };
+    item.actions = BuildWinFileActions(is_dir, target_info);
     out.append(std::move(item));
   }
   return out;
@@ -670,7 +699,11 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
     CopyToClipboard(item.keywords);
     return true;
   }
-  if (action_id == QLatin1StringView("reveal_desktop")) {
+  if (action_id == QLatin1StringView("reveal_shortcut")) {
+    return RevealInFileManager(item.target);
+  }
+  if (action_id == QLatin1StringView("reveal_desktop") ||
+      action_id == QLatin1StringView("reveal_file")) {
     if (item.target.endsWith(QLatin1StringView(".lnk"), Qt::CaseInsensitive)) {
       QString resolved_target;
       QString resolved_args;
@@ -683,8 +716,28 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
     }
     return RevealInFileManager(item.target);
   }
-  if (action_id == QLatin1StringView("reveal_file")) {
-    return RevealInFileManager(item.target);
+  if (action_id == QLatin1StringView("run_as_admin")) {
+    const QString program =
+        !item.exec_argv.isEmpty() ? item.exec_argv.first() : item.target;
+    if (program.isEmpty() ||
+        program.startsWith(QLatin1StringView("shell:AppsFolder\\"),
+                           Qt::CaseInsensitive)) {
+      return false;
+    }
+    const QString args_str = item.exec_argv.size() > 1
+                                 ? JoinWinCmdArgs(item.exec_argv.mid(1))
+                                 : QString();
+    QString workdir = item.working_dir;
+    if (workdir.isEmpty()) {
+      const QFileInfo pinfo(program);
+      if (!pinfo.absolutePath().isEmpty() && pinfo.exists()) {
+        workdir = pinfo.absolutePath();
+      } else {
+        workdir = QDir::homePath();
+      }
+    }
+    return ShellExecuteWithCom(L"runas", QDir::toNativeSeparators(program),
+                               args_str, QDir::toNativeSeparators(workdir));
   }
   if (action_id == QLatin1StringView("open_terminal")) {
     QFileInfo info(item.target);
@@ -773,7 +826,10 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
   }
 
   qint64 pid = 0;
-  return QProcess::startDetached(program, args, workdir, &pid);
+  if (QProcess::startDetached(program, args, workdir, &pid)) {
+    return true;
+  }
+  return ShellOpenWithCom(program, JoinWinCmdArgs(args), workdir);
 }
 
 bool WinPlatform::OpenUrl(QStringView url) const {

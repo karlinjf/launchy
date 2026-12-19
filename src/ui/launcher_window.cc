@@ -164,6 +164,11 @@ bool SearchLineEdit::event(QEvent* ev) {
       return true;
     }
     if ((key == Qt::Key_Return || key == Qt::Key_Enter) &&
+        (mods & Qt::ControlModifier) && (mods & Qt::ShiftModifier)) {
+      emit CtrlShiftEnterPressed();
+      return true;
+    }
+    if ((key == Qt::Key_Return || key == Qt::Key_Enter) &&
         (mods & Qt::ControlModifier)) {
       emit CtrlEnterPressed();
       return true;
@@ -215,6 +220,7 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
 
   config_.start_on_login = platform_->IsAutostartEnabled();
   engine_.SetQuicklinks(config_.quicklinks);
+  engine_.SetRunnerCommands(config_.runner_commands);
   engine_.SetFallbackQuicklinkId(config_.fallback_quicklink_id);
   engine_.SetClipboardHistoryEnabled(config_.enable_clipboard_history);
   if (history_db_) {
@@ -316,6 +322,8 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
           &LauncherWindow::OnEnterPressed);
   connect(input_, &SearchLineEdit::AltEnterPressed, this,
           &LauncherWindow::OnAltEnterPressed);
+  connect(input_, &SearchLineEdit::CtrlShiftEnterPressed, this,
+          &LauncherWindow::OnCtrlShiftEnterPressed);
   connect(input_, &SearchLineEdit::CtrlEnterPressed, this,
           &LauncherWindow::OnCtrlEnterPressed);
   connect(input_, &SearchLineEdit::ActionMenuRequested, this,
@@ -334,6 +342,13 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
           &LauncherWindow::OnItemClicked);
   connect(results_view_->selectionModel(), &QItemSelectionModel::currentChanged,
           this, &LauncherWindow::OnSelectionChanged);
+  connect(&icon_cache_, &IconCache::IconLoaded, this, [this]() {
+    if (!isVisible()) return;
+    results_view_->viewport()->update();
+    if (preview_pane_->isVisible()) {
+      preview_pane_->RefreshIcon();
+    }
+  });
 
   if (QStyleHints* hints = QGuiApplication::styleHints()) {
     connect(hints, &QStyleHints::colorSchemeChanged, this,
@@ -1098,7 +1113,8 @@ void LauncherWindow::HideLauncher(const QString& reason) {
     QString remembered;
     if (!chained_item_.has_value()) {
       remembered = input_->text();
-    } else if (chained_item_->kind == ItemKind::kQuicklink &&
+    } else if ((chained_item_->kind == ItemKind::kQuicklink ||
+                chained_item_->kind == ItemKind::kRunner) &&
                !chained_item_->keywords.isEmpty()) {
       remembered = input_->text().trimmed().isEmpty()
                        ? chained_item_->keywords
@@ -1231,6 +1247,18 @@ void LauncherWindow::UpdateFooterHints() {
       break;
     case ItemKind::kQuicklink:
       hints << "Tab Search" << "↵ Chain";
+      break;
+    case ItemKind::kRunner:
+      if (!res->item.actions.isEmpty() &&
+          res->item.actions.first().id == QLatin1StringView("chain")) {
+        hints << "Tab Args" << "↵ Chain";
+      } else {
+        hints << "↵ Run" << "Tab Args";
+      }
+#ifdef Q_OS_WIN
+      hints << "Ctrl+Shift+↵ Admin";
+#endif
+      hints << "Ctrl+K Actions";
       break;
     case ItemKind::kWebSearch:
       if (!res->item.actions.isEmpty() &&
@@ -1379,6 +1407,26 @@ void LauncherWindow::OnActionMenuRequested() {
 
 void LauncherWindow::OnAltEnterPressed() { OnActionMenuRequested(); }
 
+void LauncherWindow::OnCtrlShiftEnterPressed() {
+  if (model_->IsActionMode()) return;
+  const int row = results_view_->currentIndex().row();
+  const SearchResult* res = model_->ResultAt(row);
+  if (!res) return;
+
+  for (const ItemAction& act : res->item.actions) {
+    if (act.id == QLatin1StringView("run_as_admin")) {
+      ExecuteResult(*res, act.id);
+      return;
+    }
+  }
+#ifdef Q_OS_WIN
+  if (res->item.actions.size() == 1 &&
+      res->item.actions.first().id == QLatin1StringView("run_with_args")) {
+    ExecuteResult(*res, QStringLiteral("run_as_admin"));
+  }
+#endif
+}
+
 void LauncherWindow::OnCtrlEnterPressed() {
   if (model_->IsActionMode()) return;
   const int row = results_view_->currentIndex().row();
@@ -1455,6 +1503,7 @@ void LauncherWindow::OnSettingsRequested() {
       last_query_text_.clear();
     }
     engine_.SetQuicklinks(config_.quicklinks);
+    engine_.SetRunnerCommands(config_.runner_commands);
     engine_.SetFallbackQuicklinkId(config_.fallback_quicklink_id);
     SyncClipboardToEngine();
     ApplyTheme();
@@ -1740,6 +1789,7 @@ void LauncherWindow::OnLaunchCompleted(bool ok, const QString& query_str,
   }
 
   if (action_id == QLatin1StringView("launch") ||
+      action_id == QLatin1StringView("run_as_admin") ||
       action_id == QLatin1StringView("run_with_args") ||
       action_id == QLatin1StringView("new_window") ||
       action_id.startsWith(QLatin1StringView("desktop_action:")) ||
@@ -1749,7 +1799,7 @@ void LauncherWindow::OnLaunchCompleted(bool ok, const QString& query_str,
     if (history_db_ &&
         (item.kind == ItemKind::kApplication || item.kind == ItemKind::kFile ||
          item.kind == ItemKind::kDirectory ||
-         item.kind == ItemKind::kBookmark)) {
+         item.kind == ItemKind::kBookmark || item.kind == ItemKind::kRunner)) {
       history_db_->RecordLaunch(query_str, item.id, now);
     }
   }

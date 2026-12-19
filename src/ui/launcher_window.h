@@ -48,6 +48,7 @@ class SearchLineEdit : public QLineEdit {
   void DownPressed();
   void EnterPressed();
   void AltEnterPressed();
+  void CtrlShiftEnterPressed();
   void CtrlEnterPressed();
   void ActionMenuRequested();
   void CopyShortcutPressed();
@@ -103,6 +104,7 @@ class LauncherWindow : public QWidget {
   void OnUpPressed();
   void OnEnterPressed();
   void OnAltEnterPressed();
+  void OnCtrlShiftEnterPressed();
   void OnCtrlEnterPressed();
   void OnActionMenuRequested();
   void OnCopyShortcutPressed();

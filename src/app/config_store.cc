@@ -240,6 +240,31 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
       config.quicklinks = std::move(links);
     }
   }
+  if (obj.contains("runner_commands") &&
+      obj.value("runner_commands").isArray()) {
+    QList<RunnerCommand> runners;
+    const QJsonArray arr = obj.value("runner_commands").toArray();
+    for (qsizetype i = 0; i < arr.size(); ++i) {
+      if (!arr[i].isObject()) continue;
+      const QJsonObject ro = arr[i].toObject();
+      RunnerCommand cmd;
+      cmd.id = ro.value("id").toString().trimmed();
+      cmd.name = ro.value("name").toString().trimmed();
+      cmd.keyword = ro.value("keyword").toString().trimmed();
+      cmd.program = ro.value("program").toString().trimmed();
+      cmd.arguments = ro.value("arguments").toString();
+      if (cmd.id.isEmpty()) {
+        cmd.id = QString("runner:%1").arg(i);
+      }
+      if (cmd.name.isEmpty()) {
+        cmd.name = cmd.keyword;
+      }
+      if (IsValidRunnerCommand(cmd)) {
+        runners.append(std::move(cmd));
+      }
+    }
+    config.runner_commands = std::move(runners);
+  }
   return config;
 }
 
@@ -301,6 +326,18 @@ bool ConfigStore::Save(const AppConfig& config) {
     links.append(lo);
   }
   obj.insert("quicklinks", links);
+
+  QJsonArray runners;
+  for (const auto& cmd : config.runner_commands) {
+    QJsonObject ro;
+    ro.insert("id", cmd.id);
+    ro.insert("name", cmd.name);
+    ro.insert("keyword", cmd.keyword);
+    ro.insert("program", cmd.program);
+    ro.insert("arguments", cmd.arguments);
+    runners.append(ro);
+  }
+  obj.insert("runner_commands", runners);
 
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly)) {

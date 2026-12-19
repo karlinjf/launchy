@@ -1,5 +1,6 @@
 #include "core/search_engine.h"
 
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
@@ -20,6 +21,8 @@ QString SectionForKind(ItemKind kind) {
       return QStringLiteral("Applications");
     case ItemKind::kQuicklink:
       return QStringLiteral("Quicklinks");
+    case ItemKind::kRunner:
+      return QStringLiteral("Runner");
     case ItemKind::kCommand:
       return QStringLiteral("Commands");
     case ItemKind::kSystemCommand:
@@ -74,6 +77,41 @@ CatalogItem MakeChainedActionItem(const CatalogItem& base,
   out.supports_tab_chain = false;
   out.requires_confirmation = base.requires_confirmation || act.is_destructive ||
                               act.id == QLatin1StringView("move_to_trash");
+  return out;
+}
+
+CatalogItem BuildRunnerRunItem(const RunnerCommand& cmd,
+                               const QString& arg_text) {
+  const QStringList argv = BuildRunnerArgv(cmd, arg_text);
+  const QString display_name =
+      !cmd.name.trimmed().isEmpty() ? cmd.name.trimmed() : cmd.keyword.trimmed();
+  const QString prog = argv.isEmpty() ? cmd.program.trimmed() : argv.first();
+  const QFileInfo prog_info(prog);
+
+  CatalogItem out;
+  out.id = cmd.id + QStringLiteral(":run");
+  out.title = arg_text.isEmpty() ? display_name
+                                 : (display_name + QLatin1Char(' ') + arg_text);
+  out.subtitle = argv.join(u' ');
+  out.keywords = cmd.keyword;
+  out.target = prog;
+  out.exec_argv = argv;
+  out.copy_text = argv.join(u' ');
+  out.icon_name = prog_info.isAbsolute() ? (QStringLiteral("mime:") + prog)
+                                         : QStringLiteral("builtin:cmd");
+  out.kind = ItemKind::kRunner;
+  out.actions = {
+      {"launch", "Run Command", "Enter", false},
+  };
+#ifdef Q_OS_WIN
+  out.actions.append(
+      {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
+#endif
+  if (prog_info.isAbsolute()) {
+    out.actions.append(
+        {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false});
+  }
+  out.actions.append({"copy_target", "Copy Command", "Ctrl+C", false});
   return out;
 }
 
@@ -162,6 +200,17 @@ void SearchEngine::SetQuicklinks(QList<Quicklink> quicklinks) {
     }
   }
   quicklink_items_ = BuildQuicklinkItems();
+}
+
+void SearchEngine::SetRunnerCommands(QList<RunnerCommand> commands) {
+  runner_commands_.clear();
+  runner_commands_.reserve(commands.size());
+  for (auto& cmd : commands) {
+    if (IsValidRunnerCommand(cmd)) {
+      runner_commands_.append(std::move(cmd));
+    }
+  }
+  runner_items_ = BuildRunnerItems();
 }
 
 void SearchEngine::SetFallbackQuicklinkId(QString id) {
@@ -260,6 +309,60 @@ QList<CatalogItem> SearchEngine::BuildQuicklinkItems() const {
         {"open_home", "Open URL Template", "Enter", false},
         {"copy_target", "Copy URL Template", "Ctrl+C", false},
     };
+    items.append(std::move(item));
+  }
+  return items;
+}
+
+QList<CatalogItem> SearchEngine::BuildRunnerItems() const {
+  QList<CatalogItem> items;
+  items.reserve(runner_commands_.size());
+  for (const auto& cmd : runner_commands_) {
+    const bool has_placeholder = HasRunnerPlaceholder(cmd);
+    const QString display_name = !cmd.name.trimmed().isEmpty()
+                                     ? cmd.name.trimmed()
+                                     : cmd.keyword.trimmed();
+    const QStringList argv = BuildRunnerArgv(cmd, {});
+    const QString prog = argv.isEmpty() ? cmd.program.trimmed() : argv.first();
+    const QFileInfo prog_info(prog);
+
+    CatalogItem item;
+    item.id = cmd.id;
+    item.title = display_name;
+    item.subtitle =
+        has_placeholder
+            ? QString("Type \"%1 args\" or press Tab to run").arg(cmd.keyword)
+            : (cmd.arguments.isEmpty() ? prog
+                                       : (prog + QLatin1Char(' ') + cmd.arguments));
+    item.keywords = cmd.keyword;
+    item.target = prog;
+    item.exec_argv = argv;
+    item.copy_text =
+        cmd.arguments.isEmpty() ? prog : (prog + QLatin1Char(' ') + cmd.arguments);
+    item.icon_name = prog_info.isAbsolute() ? (QStringLiteral("mime:") + prog)
+                                            : QStringLiteral("builtin:cmd");
+    item.kind = ItemKind::kRunner;
+    item.supports_tab_chain = true;
+    item.tab_placeholder = QString("Arguments for %1...").arg(display_name);
+    if (has_placeholder) {
+      item.actions = {
+          {"chain", "Run " + display_name + "...", "Tab", false},
+          {"launch", "Run Without Arguments", "Enter", false},
+      };
+    } else {
+      item.actions = {
+          {"launch", "Run Command", "Enter", false},
+      };
+    }
+#ifdef Q_OS_WIN
+    item.actions.append(
+        {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
+#endif
+    if (prog_info.isAbsolute()) {
+      item.actions.append(
+          {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false});
+    }
+    item.actions.append({"copy_target", "Copy Command", "Ctrl+C", false});
     items.append(std::move(item));
   }
   return items;
@@ -537,6 +640,32 @@ QList<SearchResult> SearchEngine::Search(
                                   1000,
                                   {},
                                   QStringLiteral("Quicklink")});
+    } else if (base.kind == ItemKind::kRunner) {
+      const RunnerCommand* found = nullptr;
+      for (const RunnerCommand& rc : runner_commands_) {
+        if (rc.id == base.id) {
+          found = &rc;
+          break;
+        }
+      }
+      if (found) {
+        if (trimmed.isEmpty() && !HasRunnerPlaceholder(*found)) {
+          CatalogItem run_item = BuildRunnerRunItem(*found, QString());
+          for (int i = 0; i < run_item.actions.size(); ++i) {
+            const ItemAction& act = run_item.actions[i];
+            CatalogItem action_entry = run_item;
+            action_entry.title = act.label;
+            action_entry.subtitle = run_item.subtitle;
+            action_entry.actions = {act};
+            action_entry.supports_tab_chain = false;
+            results.append(SearchResult{std::move(action_entry), 1000 - i, {},
+                                        QStringLiteral("Runner")});
+          }
+        } else {
+          results.append(SearchResult{BuildRunnerRunItem(*found, trimmed), 1000,
+                                      {}, QStringLiteral("Runner")});
+        }
+      }
     } else if (base.kind == ItemKind::kApplication ||
                base.kind == ItemKind::kFile) {
       if (trimmed.isEmpty()) {
@@ -552,6 +681,7 @@ QList<SearchResult> SearchEngine::Search(
           return results;
         }
         QList<ItemAction> reveal_acts;
+        QList<ItemAction> shortcut_acts;
         QList<ItemAction> middle_acts;
         QList<ItemAction> default_acts;
         for (const ItemAction& act : base.actions) {
@@ -559,6 +689,8 @@ QList<SearchResult> SearchEngine::Search(
               (act.id == QLatin1StringView("reveal_desktop") &&
                act.label == QLatin1StringView("Open Containing Folder"))) {
             reveal_acts.append(act);
+          } else if (act.id == QLatin1StringView("reveal_shortcut")) {
+            shortcut_acts.append(act);
           } else if (act.id == QLatin1StringView("launch") ||
                      act.id == QLatin1StringView("open_file")) {
             default_acts.append(act);
@@ -568,6 +700,7 @@ QList<SearchResult> SearchEngine::Search(
         }
         QList<ItemAction> ordered;
         ordered.append(reveal_acts);
+        ordered.append(shortcut_acts);
         ordered.append(middle_acts);
         ordered.append(default_acts);
         for (int i = 0; i < ordered.size(); ++i) {
@@ -632,6 +765,9 @@ QList<SearchResult> SearchEngine::Search(
       }
       for (const auto& ql : quicklink_items_) {
         if (ql.id == id) return &ql;
+      }
+      for (const auto& rc : runner_items_) {
+        if (rc.id == id) return &rc;
       }
       for (const auto& cmd : commands_) {
         if (cmd.id == id) return &cmd;
@@ -714,14 +850,26 @@ QList<SearchResult> SearchEngine::Search(
     const QString kw = trimmed.left(space_idx).toLower();
     const QString rest = trimmed.mid(space_idx + 1).trimmed();
     if (!rest.isEmpty()) {
-      for (const auto& link : quicklinks_) {
-        if (!link.keyword.isEmpty() && link.keyword.toLower() == kw) {
-          results.append(SearchResult{BuildQuicklinkRunItem(link, rest),
+      for (const auto& cmd : runner_commands_) {
+        if (!cmd.keyword.isEmpty() && cmd.keyword.toLower() == kw) {
+          results.append(SearchResult{BuildRunnerRunItem(cmd, rest),
                                       11000,
                                       {},
-                                      QStringLiteral("Quicklink")});
+                                      QStringLiteral("Runner")});
           matched_space_quicklink = true;
           break;
+        }
+      }
+      if (!matched_space_quicklink) {
+        for (const auto& link : quicklinks_) {
+          if (!link.keyword.isEmpty() && link.keyword.toLower() == kw) {
+            results.append(SearchResult{BuildQuicklinkRunItem(link, rest),
+                                        11000,
+                                        {},
+                                        QStringLiteral("Quicklink")});
+            matched_space_quicklink = true;
+            break;
+          }
         }
       }
     }
@@ -901,6 +1049,7 @@ QList<SearchResult> SearchEngine::Search(
   score_pool(recent_files_, 18, QStringLiteral("Recent Files"), true);
   score_pool(catalog_files_, 0, QStringLiteral("Files"), true);
   score_pool(bookmarks_, -6, QStringLiteral("Bookmarks"), false);
+  score_pool(runner_items_, 10, {}, false);
   score_pool(quicklink_items_, 0, {}, false);
   score_pool(commands_, 0, {}, false);
   score_pool(system_commands_, -4, {}, false);

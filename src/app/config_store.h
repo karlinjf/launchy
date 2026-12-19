@@ -8,6 +8,7 @@
 
 #include "core/catalog_item.h"
 #include "core/quicklinks.h"
+#include "core/runner_commands.h"
 
 namespace launchy {
 
@@ -42,6 +43,7 @@ struct AppConfig {
   QString fallback_quicklink_id = QStringLiteral("quicklink:google");
   QList<CatalogDirectory> catalog_directories = DefaultCatalogDirectories();
   QList<Quicklink> quicklinks = DefaultQuicklinks();
+  QList<RunnerCommand> runner_commands = DefaultRunnerCommands();
 };
 
 class ConfigStore {

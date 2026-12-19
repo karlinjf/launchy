@@ -75,6 +75,11 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
        QStringLiteral("https://duckduckgo.com/?q={query}"),
        QStringLiteral("builtin:web")},
   };
+  cfg.runner_commands = {
+      {QStringLiteral("runner:ping"), QStringLiteral("ping"),
+       QStringLiteral("ping"), QStringLiteral("/bin/ping"),
+       QStringLiteral("-c 2 $$")},
+  };
 
   ASSERT_TRUE(ConfigStore::Save(cfg));
   EXPECT_TRUE(QFile::exists(ConfigStore::ConfigFilePath()));
@@ -109,6 +114,10 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
   EXPECT_TRUE(loaded.catalog_directories[1].dirs_only);
   ASSERT_EQ(loaded.quicklinks.size(), 1);
   EXPECT_EQ(loaded.quicklinks[0].keyword, "ddg");
+  ASSERT_EQ(loaded.runner_commands.size(), 1);
+  EXPECT_EQ(loaded.runner_commands[0].keyword, "ping");
+  EXPECT_EQ(loaded.runner_commands[0].program, "/bin/ping");
+  EXPECT_EQ(loaded.runner_commands[0].arguments, "-c 2 $$");
 }
 
 TEST(ConfigStoreTest,
@@ -136,6 +145,11 @@ TEST(ConfigStoreTest,
       "quicklinks": [
         {"id": "q:bad", "name": "Bad", "keyword": "bad", "url_template": "javascript:alert(1)"},
         {"id": " q:good ", "name": " Good ", "keyword": " good ", "url_template": " https://example.com/?q={query} "}
+      ],
+      "runner_commands": [
+        {"id": "r:badkw", "keyword": "two words", "program": "/bin/echo", "arguments": "$$"},
+        {"id": "r:badprog", "keyword": "badp", "program": "", "arguments": "$$"},
+        {"keyword": "myrun", "program": "/usr/bin/env", "arguments": "echo $$"}
       ]
     })JSON";
     f.write(raw_json);
@@ -158,6 +172,11 @@ TEST(ConfigStoreTest,
   EXPECT_TRUE(clamped.catalog_directories[1].dirs_only);
   ASSERT_EQ(clamped.quicklinks.size(), 1);
   EXPECT_EQ(clamped.quicklinks[0].id, "q:good");
+  ASSERT_EQ(clamped.runner_commands.size(), 1);
+  EXPECT_EQ(clamped.runner_commands[0].id, "runner:2");
+  EXPECT_EQ(clamped.runner_commands[0].keyword, "myrun");
+  EXPECT_EQ(clamped.runner_commands[0].program, "/usr/bin/env");
+  EXPECT_EQ(clamped.runner_commands[0].arguments, "echo $$");
   EXPECT_EQ(clamped.quicklinks[0].name, "Good");
   EXPECT_EQ(clamped.quicklinks[0].keyword, "good");
   EXPECT_EQ(clamped.quicklinks[0].url_template,

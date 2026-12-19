@@ -274,7 +274,8 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
 
   const QStringList nav_labels = {
       QStringLiteral("General"), QStringLiteral("Window"),
-      QStringLiteral("Catalog"), QStringLiteral("Quicklinks")};
+      QStringLiteral("Catalog"), QStringLiteral("Quicklinks"),
+      QStringLiteral("Runner")};
   for (int i = 0; i < nav_labels.size(); ++i) {
     auto* btn = new QPushButton(nav_labels[i], sidebar);
     btn->setObjectName(QStringLiteral("navButton"));
@@ -838,6 +839,137 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
 
   pages_->addWidget(ql_page);
 
+  // --- Page 4: Runner (Custom Commands) ---
+  auto* runner_page = new QWidget(pages_);
+  runner_page->setObjectName(QStringLiteral("pageContent"));
+  auto* runner_layout = new QVBoxLayout(runner_page);
+  runner_layout->setContentsMargins(28, 24, 28, 20);
+  runner_layout->setSpacing(12);
+
+  auto* runner_hdr_row = new QHBoxLayout();
+  runner_hdr_row->setSpacing(12);
+  auto* runner_hdr_text = new QVBoxLayout();
+  runner_hdr_text->setSpacing(2);
+  auto* runner_title = new QLabel(QStringLiteral("Runner"), runner_page);
+  runner_title->setObjectName(QStringLiteral("pageTitle"));
+  auto* runner_sub = new QLabel(
+      QStringLiteral("Create keyword shortcuts to launch programs, scripts, "
+                     "or terminal commands"),
+      runner_page);
+  runner_sub->setObjectName(QStringLiteral("pageSubtitle"));
+  runner_hdr_text->addWidget(runner_title);
+  runner_hdr_text->addWidget(runner_sub);
+  runner_hdr_row->addLayout(runner_hdr_text, 1);
+
+  auto* restore_runner_btn =
+      new QPushButton(QStringLiteral("Restore Defaults"), runner_page);
+  restore_runner_btn->setObjectName(QStringLiteral("secondaryButton"));
+  restore_runner_btn->setCursor(Qt::PointingHandCursor);
+  connect(restore_runner_btn, &QPushButton::clicked, this,
+          &SettingsDialog::OnRestoreDefaultRunners);
+  runner_hdr_row->addWidget(restore_runner_btn, 0, Qt::AlignVCenter);
+  runner_layout->addLayout(runner_hdr_row);
+
+  auto* runner_help_card = new QFrame(runner_page);
+  runner_help_card->setObjectName(QStringLiteral("card"));
+  auto* runner_help_layout = new QVBoxLayout(runner_help_card);
+  runner_help_layout->setContentsMargins(14, 10, 14, 10);
+  auto* runner_help_label = new QLabel(
+#ifdef Q_OS_WIN
+      QStringLiteral("How it works: Type a keyword followed by arguments "
+                     "(e.g. \"cmd ipconfig\" or \"ps Get-Date\"), or press "
+                     "Tab after the keyword. Put $$ or {query} in Arguments "
+                     "where your input goes, or leave Arguments blank to run "
+                     "the program directly. Double-click any cell to edit."),
+#else
+      QStringLiteral("How it works: Type a keyword followed by arguments "
+                     "(e.g. \"cmd ls -la\"), or press Tab after the keyword. "
+                     "Put $$ or {query} in Arguments where your input goes, or "
+                     "leave Arguments blank to run the program directly. "
+                     "Double-click any cell to edit."),
+#endif
+      runner_help_card);
+  runner_help_label->setObjectName(QStringLiteral("hintLabel"));
+  runner_help_label->setWordWrap(true);
+  runner_help_layout->addWidget(runner_help_label);
+  runner_layout->addWidget(runner_help_card);
+
+  auto* runner_card = new QFrame(runner_page);
+  runner_card->setObjectName(QStringLiteral("tableCard"));
+  auto* runner_card_layout = new QVBoxLayout(runner_card);
+  runner_card_layout->setContentsMargins(1, 1, 1, 1);
+  runner_card_layout->setSpacing(0);
+
+  runner_table_ = new QTableWidget(0, 3, runner_card);
+  runner_table_->setFrameShape(QFrame::NoFrame);
+  runner_table_->setShowGrid(false);
+  runner_table_->setAlternatingRowColors(false);
+  runner_table_->verticalHeader()->setVisible(false);
+  runner_table_->verticalHeader()->setDefaultSectionSize(38);
+  runner_table_->setHorizontalHeaderLabels(
+      {QStringLiteral("Keyword"), QStringLiteral("Program / Script"),
+       QStringLiteral("Arguments ($$ or {query})")});
+  if (QTableWidgetItem* rh0 = runner_table_->horizontalHeaderItem(0)) {
+    rh0->setToolTip(
+        QStringLiteral("Short trigger word you type first in Launchy (no spaces)"));
+  }
+  if (QTableWidgetItem* rh1 = runner_table_->horizontalHeaderItem(1)) {
+    rh1->setToolTip(QStringLiteral(
+        "Path or command name of the executable or script to run"));
+  }
+  if (QTableWidgetItem* rh2 = runner_table_->horizontalHeaderItem(2)) {
+    rh2->setToolTip(QStringLiteral(
+        "Arguments passed to the program; $$ or {query} is replaced with your typed text"));
+  }
+  runner_table_->horizontalHeader()->setSectionResizeMode(
+      0, QHeaderView::ResizeToContents);
+  runner_table_->horizontalHeader()->setSectionResizeMode(
+      1, QHeaderView::Stretch);
+  runner_table_->horizontalHeader()->setSectionResizeMode(
+      2, QHeaderView::Stretch);
+  runner_table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft |
+                                                         Qt::AlignVCenter);
+  runner_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+  runner_table_->setSelectionMode(QAbstractItemView::SingleSelection);
+  runner_table_->viewport()->setAutoFillBackground(false);
+
+  PopulateRunnerTable(config.runner_commands);
+  runner_card_layout->addWidget(runner_table_);
+  runner_layout->addWidget(runner_card, 1);
+
+  auto* runner_btns = new QHBoxLayout();
+  runner_btns->setSpacing(8);
+  auto* add_runner_btn =
+      new QPushButton(QStringLiteral("+ Add Command"), runner_page);
+  add_runner_btn->setObjectName(QStringLiteral("secondaryButton"));
+  add_runner_btn->setCursor(Qt::PointingHandCursor);
+  auto* browse_runner_btn =
+      new QPushButton(QStringLiteral("Browse..."), runner_page);
+  browse_runner_btn->setObjectName(QStringLiteral("secondaryButton"));
+  browse_runner_btn->setCursor(Qt::PointingHandCursor);
+  remove_runner_btn_ = new QPushButton(QStringLiteral("Remove"), runner_page);
+  remove_runner_btn_->setObjectName(QStringLiteral("dangerButton"));
+  remove_runner_btn_->setCursor(Qt::PointingHandCursor);
+  remove_runner_btn_->setEnabled(false);
+
+  connect(add_runner_btn, &QPushButton::clicked, this,
+          &SettingsDialog::OnAddRunner);
+  connect(browse_runner_btn, &QPushButton::clicked, this,
+          &SettingsDialog::OnBrowseRunner);
+  connect(remove_runner_btn_, &QPushButton::clicked, this,
+          &SettingsDialog::OnRemoveRunner);
+  connect(runner_table_, &QTableWidget::itemSelectionChanged, this, [this]() {
+    remove_runner_btn_->setEnabled(!runner_table_->selectedItems().isEmpty());
+  });
+
+  runner_btns->addWidget(add_runner_btn);
+  runner_btns->addWidget(browse_runner_btn);
+  runner_btns->addWidget(remove_runner_btn_);
+  runner_btns->addStretch(1);
+  runner_layout->addLayout(runner_btns);
+
+  pages_->addWidget(runner_page);
+
   body->addWidget(pages_, 1);
   root->addLayout(body, 1);
 
@@ -1371,6 +1503,81 @@ void SettingsDialog::OnRestoreDefaultQuicklinks() {
   RefreshFallbackCombo(QStringLiteral("quicklink:google"));
 }
 
+void SettingsDialog::PopulateRunnerTable(const QList<RunnerCommand>& cmds) {
+  QSignalBlocker blocker(runner_table_);
+  runner_table_->setRowCount(0);
+  for (const RunnerCommand& cmd : cmds) {
+    const int row = runner_table_->rowCount();
+    runner_table_->insertRow(row);
+    auto* kw_item = new QTableWidgetItem(cmd.keyword);
+    kw_item->setData(Qt::UserRole, cmd.id);
+    runner_table_->setItem(row, 0, kw_item);
+    runner_table_->setItem(row, 1, new QTableWidgetItem(cmd.program));
+    runner_table_->setItem(row, 2, new QTableWidgetItem(cmd.arguments));
+  }
+}
+
+void SettingsDialog::AppendRunnerRow(const QString& keyword,
+                                     const QString& program,
+                                     const QString& arguments,
+                                     bool edit_keyword) {
+  const QString new_id =
+      "runner:" + QUuid::createUuid().toString(QUuid::Id128).left(8);
+  const int new_row = runner_table_->rowCount();
+  runner_table_->insertRow(new_row);
+  auto* kw_item = new QTableWidgetItem(keyword);
+  kw_item->setData(Qt::UserRole, new_id);
+  runner_table_->setItem(new_row, 0, kw_item);
+  runner_table_->setItem(new_row, 1, new QTableWidgetItem(program));
+  runner_table_->setItem(new_row, 2, new QTableWidgetItem(arguments));
+  runner_table_->selectRow(new_row);
+  runner_table_->scrollToBottom();
+  if (edit_keyword) {
+    runner_table_->setCurrentCell(new_row, 0);
+    runner_table_->editItem(kw_item);
+  }
+}
+
+void SettingsDialog::OnAddRunner() {
+  AppendRunnerRow(QStringLiteral("mycmd"), QString(), QStringLiteral("$$"),
+                  true);
+}
+
+void SettingsDialog::OnBrowseRunner() {
+  const QString file = QFileDialog::getOpenFileName(
+      this, QStringLiteral("Select Program or Script"), QDir::homePath());
+  if (file.isEmpty()) return;
+
+  int row = runner_table_->currentRow();
+  if (row < 0) {
+    const QString base = QFileInfo(file).completeBaseName().simplified()
+                             .replace(u' ', u'-')
+                             .toLower();
+    AppendRunnerRow(base.isEmpty() ? QStringLiteral("mycmd") : base,
+                    QDir::toNativeSeparators(file), QString(), false);
+    return;
+  }
+  if (runner_table_->item(row, 1)) {
+    runner_table_->item(row, 1)->setText(QDir::toNativeSeparators(file));
+  } else {
+    runner_table_->setItem(row, 1,
+                           new QTableWidgetItem(QDir::toNativeSeparators(file)));
+  }
+  runner_table_->selectRow(row);
+}
+
+void SettingsDialog::OnRemoveRunner() {
+  const int row = runner_table_->currentRow();
+  if (row >= 0) {
+    runner_table_->removeRow(row);
+    remove_runner_btn_->setEnabled(!runner_table_->selectedItems().isEmpty());
+  }
+}
+
+void SettingsDialog::OnRestoreDefaultRunners() {
+  PopulateRunnerTable(DefaultRunnerCommands());
+}
+
 AppConfig SettingsDialog::BuildUpdatedConfig() const {
   AppConfig out = base_config_;
   const int theme_id = theme_group_->checkedId();
@@ -1455,6 +1662,30 @@ AppConfig SettingsDialog::BuildUpdatedConfig() const {
   if (!fb.isEmpty()) {
     out.fallback_quicklink_id = fb;
   }
+
+  QList<RunnerCommand> runners;
+  for (int r = 0; r < runner_table_->rowCount(); ++r) {
+    QString kw = runner_table_->item(r, 0)
+                     ? runner_table_->item(r, 0)->text().trimmed()
+                     : QString();
+    QString id =
+        runner_table_->item(r, 0)
+            ? runner_table_->item(r, 0)->data(Qt::UserRole).toString()
+            : QString();
+    QString prog = runner_table_->item(r, 1)
+                       ? runner_table_->item(r, 1)->text().trimmed()
+                       : QString();
+    QString args =
+        runner_table_->item(r, 2) ? runner_table_->item(r, 2)->text() : QString();
+    if (id.isEmpty()) {
+      id = "runner:" + QUuid::createUuid().toString(QUuid::Id128).left(8);
+    }
+    RunnerCommand cmd{id, kw, kw, prog, args};
+    if (IsValidRunnerCommand(cmd)) {
+      runners.append(std::move(cmd));
+    }
+  }
+  out.runner_commands = std::move(runners);
   return out;
 }
 

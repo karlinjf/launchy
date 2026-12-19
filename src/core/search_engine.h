@@ -11,6 +11,7 @@
 
 #include "core/catalog_item.h"
 #include "core/quicklinks.h"
+#include "core/runner_commands.h"
 
 namespace launchy {
 
@@ -25,6 +26,7 @@ class SearchEngine {
   void SetClipboardItems(QList<CatalogItem> items);
   void SetClipboardHistoryEnabled(bool enabled);
   void SetQuicklinks(QList<Quicklink> quicklinks);
+  void SetRunnerCommands(QList<RunnerCommand> commands);
   void SetFallbackQuicklinkId(QString id);
 
   void SetUsageStats(QHash<QString, UsageStats> stats);
@@ -49,6 +51,7 @@ class SearchEngine {
  private:
   QList<SearchResult> SearchClipboard(QStringView filter) const;
   QList<CatalogItem> BuildQuicklinkItems() const;
+  QList<CatalogItem> BuildRunnerItems() const;
   QList<CatalogItem> BuildBuiltinCommands() const;
   QList<CatalogItem> BuildSystemCommands() const;
   int ComputeBoost(const QString& item_id, const QString& lower_query,
@@ -62,6 +65,8 @@ class SearchEngine {
   bool clipboard_history_enabled_ = true;
   QList<Quicklink> quicklinks_;
   QList<CatalogItem> quicklink_items_;
+  QList<RunnerCommand> runner_commands_;
+  QList<CatalogItem> runner_items_;
   QList<CatalogItem> commands_;
   QList<CatalogItem> system_commands_;
   QString fallback_quicklink_id_ = QStringLiteral("quicklink:google");
