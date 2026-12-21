@@ -63,6 +63,7 @@ class SettingsDialog : public QDialog {
                  QWidget* parent = nullptr);
 
   AppConfig BuildUpdatedConfig() const;
+  bool IsPortableModeRequested() const;
 
  public slots:
   void SetShortcutStatus(const QString& status);
@@ -73,6 +74,7 @@ class SettingsDialog : public QDialog {
   void ConfigureHotkeyRequested();
   void RebuildCatalogRequested();
   void ClearClipboardHistoryRequested();
+  void OpenDataFolderRequested();
 
  private slots:
   void OnAddDirectory();
@@ -108,6 +110,7 @@ class SettingsDialog : public QDialog {
   ToggleSwitch* remember_query_toggle_ = nullptr;
   ToggleSwitch* preview_toggle_ = nullptr;
   ToggleSwitch* clipboard_toggle_ = nullptr;
+  ToggleSwitch* portable_toggle_ = nullptr;
   NumberStepper* clipboard_limit_stepper_ = nullptr;
   ToggleSwitch* apps_toggle_ = nullptr;
   ToggleSwitch* bookmarks_toggle_ = nullptr;

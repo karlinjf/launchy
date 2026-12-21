@@ -8,6 +8,8 @@
 #include <QTemporaryDir>
 #include <QtEnvironmentVariables>
 
+#include "app/history_db.h"
+
 namespace launchy {
 namespace {
 
@@ -200,6 +202,85 @@ TEST(ConfigStoreTest,
     ASSERT_TRUE(cf.open(QIODevice::ReadOnly));
     EXPECT_EQ(cf.readAll(), "{ not valid json");
   }
+}
+
+TEST(ConfigStoreTest, PortableModeDetectionAndMigrationRoundTrip) {
+  QTemporaryDir cfg_tmp;
+  QTemporaryDir data_tmp;
+  QTemporaryDir app_tmp;
+  ASSERT_TRUE(cfg_tmp.isValid());
+  ASSERT_TRUE(data_tmp.isValid());
+  ASSERT_TRUE(app_tmp.isValid());
+
+  ScopedEnvVar cfg_env("XDG_CONFIG_HOME", cfg_tmp.path());
+  ScopedEnvVar data_env("XDG_DATA_HOME", data_tmp.path());
+
+  struct ScopedPortableOverride {
+    explicit ScopedPortableOverride(const QString& dir) {
+      ConfigStore::SetPortableDirOverrideForTest(dir);
+    }
+    ~ScopedPortableOverride() {
+      ConfigStore::SetPortableDirOverrideForTest(std::nullopt);
+    }
+  } portable_guard(app_tmp.path());
+
+  EXPECT_FALSE(ConfigStore::IsPortableMode());
+  EXPECT_TRUE(ConfigStore::IsPortableDirWritable());
+  EXPECT_EQ(QDir::cleanPath(ConfigStore::ConfigFilePath()),
+            QDir::cleanPath(ConfigStore::StandardConfigFilePath()));
+
+  AppConfig cfg;
+  cfg.max_visible_results = 9;
+  ASSERT_TRUE(ConfigStore::Save(cfg));
+  ASSERT_TRUE(QFile::exists(ConfigStore::StandardConfigFilePath()));
+
+  HistoryDb db;
+  ASSERT_TRUE(db.Open());
+  db.RecordLaunch(u"fi", QStringLiteral("app:firefox"), 1234);
+  EXPECT_EQ(QDir::cleanPath(ConfigStore::HistoryDbPath()),
+            QDir::cleanPath(ConfigStore::StandardHistoryDbPath()));
+
+  // Convert installed -> portable.
+  QString err;
+  ASSERT_TRUE(ConfigStore::SetPortableMode(true, cfg, &db, &err))
+      << err.toStdString();
+  EXPECT_TRUE(ConfigStore::IsPortableMode());
+  EXPECT_EQ(QDir::cleanPath(ConfigStore::ConfigFilePath()),
+            QDir::cleanPath(app_tmp.path() + QStringLiteral("/config.json")));
+  EXPECT_EQ(QDir::cleanPath(ConfigStore::HistoryDbPath()),
+            QDir::cleanPath(app_tmp.path() + QStringLiteral("/history.db")));
+  EXPECT_TRUE(QFile::exists(ConfigStore::ConfigFilePath()));
+  EXPECT_TRUE(QFile::exists(ConfigStore::HistoryDbPath()));
+  EXPECT_FALSE(QFile::exists(ConfigStore::StandardConfigFilePath()));
+  EXPECT_FALSE(QFile::exists(ConfigStore::StandardHistoryDbPath()));
+  EXPECT_EQ(db.LoadUsageStats().value(QStringLiteral("app:firefox")).launch_count,
+            1);
+
+  // Convert portable -> installed (also cleans up any 'portable' marker).
+  {
+    QFile marker(app_tmp.path() + QStringLiteral("/portable"));
+    ASSERT_TRUE(marker.open(QIODevice::WriteOnly));
+  }
+  ASSERT_TRUE(ConfigStore::SetPortableMode(false, cfg, &db, &err))
+      << err.toStdString();
+  EXPECT_FALSE(ConfigStore::IsPortableMode());
+  EXPECT_FALSE(QFile::exists(app_tmp.path() + QStringLiteral("/config.json")));
+  EXPECT_FALSE(QFile::exists(app_tmp.path() + QStringLiteral("/history.db")));
+  EXPECT_FALSE(QFile::exists(app_tmp.path() + QStringLiteral("/portable")));
+  EXPECT_TRUE(QFile::exists(ConfigStore::StandardConfigFilePath()));
+  EXPECT_TRUE(QFile::exists(ConfigStore::StandardHistoryDbPath()));
+  EXPECT_EQ(db.LoadUsageStats().value(QStringLiteral("app:firefox")).launch_count,
+            1);
+  db.Close();
+
+  // Detection via empty 'portable' marker inside an otherwise clean app dir.
+  {
+    QFile marker(app_tmp.path() + QStringLiteral("/portable"));
+    ASSERT_TRUE(marker.open(QIODevice::WriteOnly));
+  }
+  EXPECT_TRUE(ConfigStore::IsPortableMode());
+  QFile::remove(app_tmp.path() + QStringLiteral("/portable"));
+  EXPECT_FALSE(ConfigStore::IsPortableMode());
 }
 
 }  // namespace

@@ -12,6 +12,8 @@
 
 namespace launchy {
 
+class HistoryDb;
+
 enum class ThemeMode {
   kSystem,
   kLight,
@@ -48,10 +50,22 @@ struct AppConfig {
 
 class ConfigStore {
  public:
+  static QString PortableDataDir();
+  static void SetPortableDirOverrideForTest(
+      std::optional<QString> dir);
+  static bool IsPortableMode();
+  static bool IsPortableDirWritable();
+  static QString StandardConfigFilePath();
+  static QString StandardHistoryDbPath();
   static QString ConfigFilePath();
+  static QString HistoryDbPath();
+  static QString ActiveDataDir();
 
   static AppConfig LoadOrCreateDefault();
   static bool Save(const AppConfig& config);
+  static bool SetPortableMode(bool enable, const AppConfig& config,
+                              HistoryDb* history_db,
+                              QString* error_out = nullptr);
 };
 
 }  // namespace launchy

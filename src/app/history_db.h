@@ -23,6 +23,7 @@ class HistoryDb {
   HistoryDb& operator=(HistoryDb&&) = delete;
 
   bool Open();
+  void Close();
 
   QHash<QString, UsageStats> LoadUsageStats() const;
   QHash<QString, QString> LoadQueryChoices() const;

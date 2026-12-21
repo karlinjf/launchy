@@ -466,6 +466,47 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
                      clip_limit_controls, clip_card));
 
   gen_layout->addWidget(clip_card);
+
+  // Storage & Portable Mode Card
+  gen_layout->addWidget(
+      MakeSectionLabel(QStringLiteral("STORAGE"), general_page));
+  auto* storage_card = new QFrame(general_page);
+  storage_card->setObjectName(QStringLiteral("card"));
+  auto* storage_layout = new QVBoxLayout(storage_card);
+  storage_layout->setContentsMargins(0, 0, 0, 0);
+  storage_layout->setSpacing(0);
+
+  const bool is_portable = ConfigStore::IsPortableMode();
+  const bool portable_writable = ConfigStore::IsPortableDirWritable();
+  portable_toggle_ = new ToggleSwitch(storage_card);
+  portable_toggle_->setChecked(is_portable);
+  if (!is_portable && !portable_writable) {
+    portable_toggle_->setEnabled(false);
+  }
+  toggles_.append(portable_toggle_);
+  const QString portable_sub =
+      (!is_portable && !portable_writable)
+          ? QStringLiteral("App folder is read-only — move Launchy to a "
+                           "writable folder to enable portable mode")
+          : QStringLiteral("Store config.json and history.db in the Launchy "
+                           "folder for easy syncing");
+  storage_layout->addWidget(
+      MakeSettingRow(QStringLiteral("Portable mode"), portable_sub,
+                     portable_toggle_, storage_card));
+  storage_layout->addWidget(MakeCardDivider(storage_card));
+
+  auto* open_data_btn =
+      new QPushButton(QStringLiteral("Open Folder"), storage_card);
+  open_data_btn->setObjectName(QStringLiteral("secondaryButton"));
+  open_data_btn->setCursor(Qt::PointingHandCursor);
+  connect(open_data_btn, &QPushButton::clicked, this,
+          &SettingsDialog::OpenDataFolderRequested);
+  storage_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Settings folder"),
+      QDir::toNativeSeparators(ConfigStore::ActiveDataDir()), open_data_btn,
+      storage_card));
+
+  gen_layout->addWidget(storage_card);
   gen_layout->addStretch(1);
 
   general_scroll->setWidget(general_page);
@@ -1576,6 +1617,10 @@ void SettingsDialog::OnRemoveRunner() {
 
 void SettingsDialog::OnRestoreDefaultRunners() {
   PopulateRunnerTable(DefaultRunnerCommands());
+}
+
+bool SettingsDialog::IsPortableModeRequested() const {
+  return portable_toggle_ && portable_toggle_->isChecked();
 }
 
 AppConfig SettingsDialog::BuildUpdatedConfig() const {

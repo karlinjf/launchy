@@ -6,9 +6,10 @@
 #include <QFileInfo>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QStandardPaths>
 #include <QUuid>
 #include <cstdio>
+
+#include "app/config_store.h"
 
 namespace launchy {
 
@@ -16,34 +17,38 @@ HistoryDb::HistoryDb()
     : connection_name_("launchy_" +
                        QUuid::createUuid().toString(QUuid::Id128).left(8)) {}
 
-HistoryDb::~HistoryDb() {
-  if (is_open_) {
-    {
-      QSqlDatabase db = QSqlDatabase::database(connection_name_, false);
-      if (db.isOpen()) {
-        db.close();
-      }
-    }
-    QSqlDatabase::removeDatabase(connection_name_);
+HistoryDb::~HistoryDb() { Close(); }
+
+void HistoryDb::Close() {
+  if (!is_open_) {
+    return;
   }
+  {
+    QSqlDatabase db = QSqlDatabase::database(connection_name_, false);
+    if (db.isOpen()) {
+      QSqlQuery q(db);
+      q.exec(QStringLiteral("PRAGMA wal_checkpoint(TRUNCATE);"));
+      db.close();
+    }
+  }
+  QSqlDatabase::removeDatabase(connection_name_);
+  is_open_ = false;
 }
 
 bool HistoryDb::Open() {
   if (is_open_) {
     return true;
   }
-  QString base =
-      QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-  if (base.isEmpty()) {
-    base = QDir::homePath() + "/.local/share/launchy";
-  }
-  QString db_path = base + "/history.db";
+  const QString db_path = ConfigStore::HistoryDbPath();
   const QString parent_dir = QFileInfo(db_path).absolutePath();
   QDir().mkpath(parent_dir);
 #ifndef Q_OS_WIN
-  QFile::setPermissions(parent_dir, QFileDevice::ReadOwner |
-                                        QFileDevice::WriteOwner |
-                                        QFileDevice::ExeOwner);
+  const QString pdir = ConfigStore::PortableDataDir();
+  if (pdir.isEmpty() || QDir::cleanPath(parent_dir) != QDir::cleanPath(pdir)) {
+    QFile::setPermissions(parent_dir, QFileDevice::ReadOwner |
+                                          QFileDevice::WriteOwner |
+                                          QFileDevice::ExeOwner);
+  }
 #endif
 
   bool ok = true;

@@ -20,6 +20,7 @@
 #include <QIcon>
 #include <QKeyEvent>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QMoveEvent>
@@ -1488,6 +1489,12 @@ void LauncherWindow::OnSettingsRequested() {
             FlashStatus(QStringLiteral("Clipboard history cleared"));
             if (isVisible()) RefreshSearch();
           });
+  connect(&dlg, &SettingsDialog::OpenDataFolderRequested, this, [this]() {
+    const QString cfg = ConfigStore::ConfigFilePath();
+    const QString target =
+        QFileInfo::exists(cfg) ? cfg : ConfigStore::ActiveDataDir();
+    platform_->RevealInFileManager(target);
+  });
 
   if (dlg.exec() == QDialog::Accepted) {
     config_ = dlg.BuildUpdatedConfig();
@@ -1498,7 +1505,17 @@ void LauncherWindow::OnSettingsRequested() {
     if (!config_.enable_clipboard_history) {
       clipboard_history_.Clear();
     }
-    ConfigStore::Save(config_);
+    const bool want_portable = dlg.IsPortableModeRequested();
+    if (want_portable != ConfigStore::IsPortableMode()) {
+      QString portable_err;
+      if (!ConfigStore::SetPortableMode(want_portable, config_, history_db_,
+                                        &portable_err)) {
+        QMessageBox::warning(this, QStringLiteral("Launchy"), portable_err);
+        ConfigStore::Save(config_);
+      }
+    } else {
+      ConfigStore::Save(config_);
+    }
     if (!config_.remember_last_query) {
       last_query_text_.clear();
     }
