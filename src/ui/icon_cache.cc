@@ -380,11 +380,13 @@ QPixmap IconCache::RenderIcon(const QString& name,
   }
 
   if (name == "builtin:clipboard") {
+#ifndef Q_OS_WIN
     QIcon clip = QIcon::fromTheme("edit-paste");
     if (!clip.isNull()) {
       QPixmap pm = clip.pixmap(size_px, size_px);
       if (!pm.isNull()) return pm;
     }
+#endif
     return DrawBadge(size_px, QColor(99, 102, 241, 220), Qt::white, "CB");
   }
 
@@ -392,30 +394,36 @@ QPixmap IconCache::RenderIcon(const QString& name,
     return DrawBadge(size_px, QColor(59, 130, 246, 220), Qt::white, "=");
   }
   if (name == "builtin:web" || name == "builtin:url") {
+#ifndef Q_OS_WIN
     QIcon theme_web = QIcon::fromTheme("applications-internet");
     if (!theme_web.isNull()) {
       QPixmap pm = theme_web.pixmap(size_px, size_px);
       if (!pm.isNull()) return pm;
     }
+#endif
     return DrawBadge(size_px, QColor(16, 185, 129, 210), Qt::white, "↗");
   }
   if (name == "builtin:bookmark") {
+#ifndef Q_OS_WIN
     QIcon bm = QIcon::fromTheme("user-bookmarks");
     if (!bm.isNull()) {
       QPixmap pm = bm.pixmap(size_px, size_px);
       if (!pm.isNull()) return pm;
     }
+#endif
     return DrawBadge(size_px, QColor(245, 158, 11, 220), Qt::white, "★");
   }
   if (name == "builtin:system") {
     return DrawBadge(size_px, QColor(239, 68, 68, 210), Qt::white, "⏻");
   }
   if (name == "builtin:settings") {
+#ifndef Q_OS_WIN
     QIcon gear = QIcon::fromTheme("preferences-system");
     if (!gear.isNull()) {
       QPixmap pm = gear.pixmap(size_px, size_px);
       if (!pm.isNull()) return pm;
     }
+#endif
     return DrawBadge(size_px, QColor(100, 116, 139, 220), Qt::white, "⚙");
   }
   if (name == "builtin:cmd") {
@@ -453,6 +461,7 @@ QPixmap IconCache::RenderIcon(const QString& name,
         return pm;
       }
     }
+#ifndef Q_OS_WIN
     QIcon themed = QIcon::fromTheme(name);
     if (!themed.isNull()) {
       QPixmap pm = themed.pixmap(size_px, size_px);
@@ -460,6 +469,7 @@ QPixmap IconCache::RenderIcon(const QString& name,
         return pm;
       }
     }
+#endif
   }
 
   return DrawFallbackBadge(fallback_title, size_px);

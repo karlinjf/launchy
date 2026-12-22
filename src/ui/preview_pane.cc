@@ -136,6 +136,7 @@ struct FilePreviewData {
   bool is_dir = false;
   qint64 size = 0;
   QString modified;
+  QString type_comment;
   QImage image;
   QString snippet;
 };
@@ -146,6 +147,13 @@ FilePreviewData ReadFilePreviewSync(const QString& target,
   QFileInfo info(target);
   out.is_dir = info.exists() ? info.isDir() : hint_is_dir;
   out.valid_meta = info.exists();
+  if (out.is_dir) {
+    out.type_comment = QStringLiteral("Folder");
+  } else {
+    QMimeDatabase db;
+    out.type_comment =
+        db.mimeTypeForFile(target, QMimeDatabase::MatchExtension).comment();
+  }
   if (out.valid_meta) {
     if (!out.is_dir) {
       out.size = info.size();
@@ -287,17 +295,15 @@ void PreviewPane::StartAsyncFilePreview() {
   const uint64_t gen = preview_gen_;
   const QString target = pending_target_;
   const bool is_dir = pending_is_dir_;
-  const QString type_comment = pending_type_;
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
   QThreadPool::globalInstance()->start(
-      [this, alive, gen, target, is_dir, type_comment]() {
+      [this, alive, gen, target, is_dir]() {
         if (!alive->load()) return;
         FilePreviewData data = ReadFilePreviewSync(target, is_dir);
         QMetaObject::invokeMethod(
             this,
-            [this, alive, gen, target, type_comment,
-             data = std::move(data)]() mutable {
+            [this, alive, gen, target, data = std::move(data)]() mutable {
               if (!alive->load() || gen != preview_gen_) return;
               if (!data.image.isNull()) {
                 hero_visual_->setPixmap(QPixmap::fromImage(data.image));
@@ -310,12 +316,11 @@ void PreviewPane::StartAsyncFilePreview() {
                 hero_visual_->hide();
                 showing_rich_preview_ = true;
               }
-              if (data.valid_meta) {
-                UpdateFileMetaLabel(
-                    type_comment,
-                    !data.is_dir ? FormatBytes(data.size) : QString(),
-                    data.modified, target);
-              }
+              UpdateFileMetaLabel(
+                  data.type_comment,
+                  (data.valid_meta && !data.is_dir) ? FormatBytes(data.size)
+                                                    : QString(),
+                  data.valid_meta ? data.modified : QString(), target);
             },
             Qt::QueuedConnection);
       });
@@ -410,16 +415,11 @@ void PreviewPane::SetResult(const SearchResult* result) {
     hero_visual_->setPixmap(
         icon_cache_->GetPixmap(item.icon_name, item.title, 56));
 
-    static const QMimeDatabase db;
-    const QString type_comment =
-        is_dir ? QStringLiteral("Folder")
-               : db.mimeTypeForFile(item.target, QMimeDatabase::MatchExtension)
-                     .comment();
-    UpdateFileMetaLabel(type_comment, QString(), QString(), item.target);
+    UpdateFileMetaLabel(is_dir ? QStringLiteral("Folder") : QString(),
+                        QString(), QString(), item.target);
 
     pending_target_ = item.target;
     pending_is_dir_ = is_dir;
-    pending_type_ = type_comment;
     debounce_timer_.start();
     return;
   } else if (item.kind == ItemKind::kApplication) {

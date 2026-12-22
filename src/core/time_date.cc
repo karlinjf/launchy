@@ -1185,9 +1185,11 @@ std::optional<TimeDateAnswer> TryUnixTimestamp(const QString& trimmed,
 
 std::optional<TimeDateAnswer> TryDateMath(const QString& trimmed,
                                           int64_t now_epoch) {
-  const QDate today =
-      QDateTime::fromSecsSinceEpoch(now_epoch, QTimeZone::systemTimeZone())
-          .date();
+  auto local_today = [now_epoch]() {
+    return QDateTime::fromSecsSinceEpoch(now_epoch,
+                                         QTimeZone::systemTimeZone())
+        .date();
+  };
   const QString lower = trimmed.toLower();
 
   auto format_date_answer = [](const QDate& d, const QString& prefix) {
@@ -1203,13 +1205,15 @@ std::optional<TimeDateAnswer> TryDateMath(const QString& trimmed,
   };
 
   if (lower == QLatin1StringView("today")) {
-    return format_date_answer(today, QString());
+    return format_date_answer(local_today(), QString());
   }
   if (lower == QLatin1StringView("tomorrow")) {
-    return format_date_answer(today.addDays(1), QStringLiteral("Tomorrow"));
+    return format_date_answer(local_today().addDays(1),
+                              QStringLiteral("Tomorrow"));
   }
   if (lower == QLatin1StringView("yesterday")) {
-    return format_date_answer(today.addDays(-1), QStringLiteral("Yesterday"));
+    return format_date_answer(local_today().addDays(-1),
+                              QStringLiteral("Yesterday"));
   }
 
   static const QRegularExpression offset_re(
@@ -1226,6 +1230,7 @@ std::optional<TimeDateAnswer> TryDateMath(const QString& trimmed,
     if (has_in && tail == QLatin1StringView("ago")) {
       return std::nullopt;
     }
+    const QDate today = local_today();
     const int sign = (tail == QLatin1StringView("ago")) ? -1 : 1;
     const int n = m.captured(2).toInt();
     const QString unit = m.captured(3).toLower();
@@ -1249,6 +1254,7 @@ std::optional<TimeDateAnswer> TryDateMath(const QString& trimmed,
       QStringLiteral("^days\\s+(until|since)\\s+(.+)$"),
       QRegularExpression::CaseInsensitiveOption);
   if (auto m = until_since_re.match(trimmed); m.hasMatch()) {
+    const QDate today = local_today();
     const bool is_until = m.captured(1).compare(QLatin1StringView("until"),
                                                 Qt::CaseInsensitive) == 0;
     std::optional<QDate> target =

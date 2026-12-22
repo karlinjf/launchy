@@ -128,10 +128,14 @@ int main(int argc, char* argv[]) {
     // --hidden).
     if (!launchy::SendIpcCommand(start_hidden ? "noop" : "toggle")) {
       app.setQuitOnLastWindowClosed(false);
+#ifndef Q_OS_WIN
       QIcon app_icon = QIcon::fromTheme(QStringLiteral("net.launchy.Launchy"));
       if (app_icon.isNull()) {
         app_icon = QIcon(QStringLiteral(":/icons/net.launchy.Launchy.svg"));
       }
+#else
+      QIcon app_icon(QStringLiteral(":/icons/net.launchy.Launchy.svg"));
+#endif
       if (!app_icon.isNull()) {
         app.setWindowIcon(app_icon);
       }

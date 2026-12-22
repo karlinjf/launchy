@@ -51,7 +51,6 @@ class PreviewPane : public QWidget {
   QTimer debounce_timer_;
   QString pending_target_;
   bool pending_is_dir_ = false;
-  QString pending_type_;
   std::shared_ptr<std::atomic<bool>> alive_ =
       std::make_shared<std::atomic<bool>>(true);
 };

@@ -467,10 +467,14 @@ void LauncherWindow::SetupTray() {
   if (!QSystemTrayIcon::isSystemTrayAvailable()) {
     return;
   }
+#ifndef Q_OS_WIN
   QIcon tray_icon = QIcon::fromTheme(QStringLiteral("net.launchy.Launchy"));
   if (tray_icon.isNull()) {
     tray_icon = QIcon(QStringLiteral(":/icons/net.launchy.Launchy.svg"));
   }
+#else
+  QIcon tray_icon(QStringLiteral(":/icons/net.launchy.Launchy.svg"));
+#endif
   if (tray_icon.isNull()) {
     QPixmap pm(32, 32);
     pm.fill(Qt::transparent);

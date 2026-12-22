@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE_NAME="launchy-win64-wine-tester"
-SETUP_EXE="${ROOT_DIR}/build-win64/launchy-3.0.7-win64-setup.exe"
+SETUP_EXE="${ROOT_DIR}/build-win64/launchy-3.0.8-win64-setup.exe"
 
 if [[ ! -f "${SETUP_EXE}" ]]; then
   echo "[wine-test] Missing ${SETUP_EXE}. Run ./scripts/build-win64.sh first." >&2
@@ -44,7 +44,7 @@ docker run --rm \
     # ------------------------------------------------------------------
     # 1. Silent NSIS install
     # ------------------------------------------------------------------
-    wine64 /artifacts/launchy-3.0.7-win64-setup.exe /S
+    wine64 /artifacts/launchy-3.0.8-win64-setup.exe /S
     wineserver -w
 
     USER_DIR="$(find "${WINEPREFIX}/drive_c/users" -mindepth 1 -maxdepth 1 -type d ! -name Public | head -n 1)"
@@ -81,7 +81,7 @@ docker run --rm \
     tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "DisplayName"
     tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "Launchy"
     tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "DisplayVersion"
-    tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "3.0.7"
+    tr -d "\r" </tmp/reg_uninst.txt | grep -Fq "3.0.8"
 
     wine64 reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v Launchy >/tmp/reg_run.txt 2>&1
     tr -d "\r" </tmp/reg_run.txt | grep -Fq "launchy.exe"
@@ -528,7 +528,7 @@ PY
     # ------------------------------------------------------------------
     # 6. Portable ZIP distribution
     # ------------------------------------------------------------------
-    PORTABLE_ZIP="/artifacts/launchy-3.0.7-win64.zip"
+    PORTABLE_ZIP="/artifacts/launchy-3.0.8-win64.zip"
     if [[ ! -f "${PORTABLE_ZIP}" ]]; then
       echo "[wine-test] FAIL: missing ${PORTABLE_ZIP}" >&2
       exit 1
@@ -537,12 +537,12 @@ PY
     rm -rf "${PORTABLE_STAGE}"
     mkdir -p "${PORTABLE_STAGE}"
     python3 -m zipfile -e "${PORTABLE_ZIP}" "${PORTABLE_STAGE}"
-    PORTABLE_APP_DIR="${PORTABLE_STAGE}/launchy-3.0.7-win64"
+    PORTABLE_APP_DIR="${PORTABLE_STAGE}/launchy-3.0.8-win64"
     if [[ ! -f "${PORTABLE_APP_DIR}/portable" ]]; then
       echo "[wine-test] FAIL: missing portable marker inside ${PORTABLE_ZIP}" >&2
       exit 1
     fi
-    wine64 "C:\\portable_test\\launchy-3.0.7-win64\\launchy.exe" --scan-stats >/tmp/portable_stats.txt 2>&1
+    wine64 "C:\\portable_test\\launchy-3.0.8-win64\\launchy.exe" --scan-stats >/tmp/portable_stats.txt 2>&1
     wineserver -w
     if [[ ! -f "${PORTABLE_APP_DIR}/config.json" ]]; then
       echo "[wine-test] FAIL: portable launch did not create config.json in ${PORTABLE_APP_DIR}" >&2
