@@ -863,18 +863,14 @@ bool WinPlatform::LaunchItem(const CatalogItem& item,
         const QString eff_dir = !item.working_dir.isEmpty()
                                     ? workdir
                                     : (!lnk_dir.isEmpty() ? lnk_dir : workdir);
-        qint64 pid = 0;
-        return QProcess::startDetached(QDir::toNativeSeparators(target), args,
-                                       QDir::toNativeSeparators(eff_dir), &pid);
+        return ShellOpenWithCom(QDir::toNativeSeparators(target),
+                                JoinWinCmdArgs(args),
+                                QDir::toNativeSeparators(eff_dir));
       }
     }
     return ShellOpenWithCom(program, JoinWinCmdArgs(args), workdir);
   }
 
-  qint64 pid = 0;
-  if (QProcess::startDetached(program, args, workdir, &pid)) {
-    return true;
-  }
   return ShellOpenWithCom(program, JoinWinCmdArgs(args), workdir);
 }
 
@@ -909,21 +905,17 @@ bool WinPlatform::OpenInTerminal(QStringView dir_path) const {
   const QString wt_path =
       QStandardPaths::findExecutable(QStringLiteral("wt.exe"));
   if (!wt_path.isEmpty()) {
-    qint64 pid = 0;
-    return QProcess::startDetached(
-        wt_path, {QStringLiteral("-d"), QStringLiteral(".")}, native, &pid);
+    return ShellOpenWithCom(wt_path, QStringLiteral("-d ."), native);
   }
   for (const char* shell : {"pwsh.exe", "powershell.exe"}) {
     const QString exe =
         QStandardPaths::findExecutable(QString::fromLatin1(shell));
     if (exe.isEmpty()) continue;
-    qint64 pid = 0;
-    return QProcess::startDetached(exe, {}, native, &pid);
+    return ShellOpenWithCom(exe, QString(), native);
   }
   const QString cmd_exe = System32BinaryPath(L"cmd.exe");
   if (!cmd_exe.isEmpty() && QFileInfo::exists(cmd_exe)) {
-    qint64 pid = 0;
-    return QProcess::startDetached(cmd_exe, {}, native, &pid);
+    return ShellOpenWithCom(cmd_exe, QString(), native);
   }
   return false;
 }

@@ -274,6 +274,53 @@ EOF
     launch_and_verify "launchyprobe" "${DOCS_DIR}/bat_sentinel.txt" "LAUNCHED_BAT_OK"
     launch_and_verify "probeshortcutapp" "${DOCS_DIR}/lnk_sentinel.txt" "LAUNCHED_LNK_OK"
 
+    if ! wine64 "${INSTALL_WIN_EXE}" toggle >/tmp/runner_toggle.log 2>&1; then
+      echo "[wine-test] FAIL: runner toggle failed" >&2
+      cat /tmp/runner_toggle.log >&2 || true
+      cat /tmp/daemon.log >&2 || true
+      exit 1
+    fi
+    runner_wid=""
+    for _ in $(seq 1 25); do
+      runner_wid="$(xdotool search --onlyvisible --name "." | tail -n 1 || true)"
+      [[ -n "${runner_wid}" ]] && break
+      sleep 0.2
+    done
+    if [[ -z "${runner_wid}" ]]; then
+      echo "[wine-test] FAIL: no visible Launchy window found for runner test" >&2
+      cat /tmp/daemon.log >&2 || true
+      exit 1
+    fi
+    sleep 0.5
+    xdotool mousemove 500 197 click 1
+    xdotool windowfocus --sync "${runner_wid}" 2>/dev/null || true
+    sleep 0.3
+    xdotool key ctrl+a BackSpace
+    sleep 0.1
+    xdotool type --delay 40 "cmd"
+    sleep 0.6
+    xdotool key Tab
+    sleep 0.3
+    xdotool type --delay 25 "echo RUNNER_CMD_OK> \"C:\\users\\${WIN_USER}\\Documents\\runner_sentinel.txt\" & exit"
+    sleep 0.6
+    xdotool key Return
+    runner_launched=0
+    for _ in $(seq 1 12); do
+      if [[ -f "${DOCS_DIR}/runner_sentinel.txt" ]]; then
+        if [[ "$(tr -d " \r\n" <"${DOCS_DIR}/runner_sentinel.txt")" == "RUNNER_CMD_OK" ]]; then
+          runner_launched=1
+          break
+        fi
+      fi
+      sleep 0.5
+    done
+    if [[ "${runner_launched}" -ne 1 ]]; then
+      echo "[wine-test] FAIL: Runner cmd did not create runner_sentinel.txt" >&2
+      cat /tmp/daemon.log >&2 || true
+      exit 1
+    fi
+    echo "[wine-test] PASS: Runner cmd execution via Tab + Enter (non-elevated)"
+
     if ! tr -d "\r" </tmp/daemon.log | grep -Fq "[launcher] hide (executed)"; then
       echo "[wine-test] FAIL: expected [launcher] hide (executed) in daemon log" >&2
       cat /tmp/daemon.log >&2 || true
