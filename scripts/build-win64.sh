@@ -26,8 +26,9 @@ docker run --rm \
     set -euo pipefail
     BUILD_DIR="/src/'"${BUILD_REL}"'"
     DIST_DIR="${BUILD_DIR}/dist/'"${DIST_NAME}"'"
-    rm -rf "${BUILD_DIR}"
-    mkdir -p "${BUILD_DIR}" "${DIST_DIR}"
+    mkdir -p "${BUILD_DIR}"
+    find "${BUILD_DIR}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    mkdir -p "${DIST_DIR}"
 
     # Generate multi-resolution Windows .ico from SVG.
     ICO_PNGS=()
@@ -39,49 +40,59 @@ docker run --rm \
     icotool -c -o "${BUILD_DIR}/net.launchy.Launchy.ico" "${ICO_PNGS[@]}"
     rm -f "${ICO_PNGS[@]}"
 
-    mingw64-cmake -G Ninja -S /src -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=Release
+    cmake -G Ninja -S /src -B "${BUILD_DIR}" \
+      -DCMAKE_TOOLCHAIN_FILE=/opt/qt6-win64/toolchain-mingw64-qt6.cmake \
+      -DCMAKE_PREFIX_PATH=/opt/qt6-win64 \
+      -DQT_HOST_PATH=/usr \
+      -DQT_HOST_PATH_CMAKE_DIR=/usr/lib64/cmake \
+      -DCMAKE_BUILD_TYPE=Release
     cmake --build "${BUILD_DIR}" --parallel
 
     cp "${BUILD_DIR}/launchy.exe" "${DIST_DIR}/launchy.exe"
 
     MINGW_BIN="/usr/x86_64-w64-mingw32/sys-root/mingw/bin"
-    PLUGIN_ROOT="/usr/x86_64-w64-mingw32/sys-root/mingw/lib/qt6/plugins"
-    mkdir -p "${DIST_DIR}/plugins"
 
-    copy_plugin_dir() {
-      local sub="$1"
-      shift
-      local prev_nullglob
-      prev_nullglob=$(shopt -p nullglob || true)
-      shopt -s nullglob
-      if [[ -d "${PLUGIN_ROOT}/${sub}" ]]; then
-        mkdir -p "${DIST_DIR}/plugins/${sub}"
-        for pat in "$@"; do
-          for f in "${PLUGIN_ROOT}/${sub}"/${pat}; do
-            [[ -f "$f" ]] && cp "$f" "${DIST_DIR}/plugins/${sub}/"
+    if [[ -f /opt/qt6-win64/lib/libQt6Core.a ]]; then
+      echo "[win64] Static Qt6 detected; packaging self-contained launchy.exe"
+    else
+      PLUGIN_ROOT="/usr/x86_64-w64-mingw32/sys-root/mingw/lib/qt6/plugins"
+      mkdir -p "${DIST_DIR}/plugins"
+
+      copy_plugin_dir() {
+        local sub="$1"
+        shift
+        local prev_nullglob
+        prev_nullglob=$(shopt -p nullglob || true)
+        shopt -s nullglob
+        if [[ -d "${PLUGIN_ROOT}/${sub}" ]]; then
+          mkdir -p "${DIST_DIR}/plugins/${sub}"
+          for pat in "$@"; do
+            for f in "${PLUGIN_ROOT}/${sub}"/${pat}; do
+              [[ -f "$f" ]] && cp "$f" "${DIST_DIR}/plugins/${sub}/"
+            done
           done
-        done
-      fi
-      eval "${prev_nullglob}"
-    }
+        fi
+        eval "${prev_nullglob}"
+      }
 
-    copy_plugin_dir platforms qwindows.dll
-    copy_plugin_dir styles "*.dll"
-    copy_plugin_dir sqldrivers qsqlite.dll
-    copy_plugin_dir imageformats qsvg.dll qico.dll qjpeg.dll qgif.dll
-    copy_plugin_dir iconengines qsvgicon.dll
+      copy_plugin_dir platforms qwindows.dll
+      copy_plugin_dir styles "*.dll"
+      copy_plugin_dir sqldrivers qsqlite.dll
+      copy_plugin_dir imageformats qsvg.dll qico.dll qjpeg.dll qgif.dll
+      copy_plugin_dir iconengines qsvgicon.dll
 
-    for req in "plugins/platforms/qwindows.dll" "plugins/sqldrivers/qsqlite.dll"; do
-      if [[ ! -f "${DIST_DIR}/${req}" ]]; then
-        echo "[win64] ERROR: required Qt plugin missing: ${req}" >&2
-        exit 1
-      fi
-    done
+      for req in "plugins/platforms/qwindows.dll" "plugins/sqldrivers/qsqlite.dll"; do
+        if [[ ! -f "${DIST_DIR}/${req}" ]]; then
+          echo "[win64] ERROR: required Qt plugin missing: ${req}" >&2
+          exit 1
+        fi
+      done
 
-    cat > "${DIST_DIR}/qt.conf" <<EOF
+      cat > "${DIST_DIR}/qt.conf" <<EOF
 [Paths]
 Plugins = plugins
 EOF
+    fi
 
     # Recursively resolve and copy non-system MinGW/Qt DLL dependencies.
     python3 - "${DIST_DIR}" "${MINGW_BIN}" <<PY
@@ -117,8 +128,15 @@ while queue:
             queue.append(dst)
 PY
 
-    find "${DIST_DIR}" -type f \( -name "*.exe" -o -name "*.dll" \) \
-      -exec x86_64-w64-mingw32-strip --strip-debug {} +
+    if [[ -f /opt/qt6-win64/lib/libQt6Core.a ]]; then
+      x86_64-w64-mingw32-strip --strip-all "${DIST_DIR}/launchy.exe"
+    else
+      find "${DIST_DIR}" -type f \( -name "*.exe" -o -name "*.dll" \) \
+        -exec x86_64-w64-mingw32-strip --strip-debug {} +
+    fi
+
+    echo "[win64] PE DLL imports of launchy.exe:"
+    x86_64-w64-mingw32-objdump -p "${DIST_DIR}/launchy.exe" | grep "DLL Name:" | sort -u
 
     # Mark the portable .zip distribution as portable on first run, while
     # keeping the installed NSIS setup standard (per-user AppData) by default.

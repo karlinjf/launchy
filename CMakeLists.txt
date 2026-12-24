@@ -97,6 +97,26 @@ if(WIN32)
       Qt6::Sql
       user32
   )
+  get_target_property(_qt_core_type Qt6::Core TYPE)
+  if(_qt_core_type STREQUAL "STATIC_LIBRARY")
+    find_package(Qt6 REQUIRED COMPONENTS Svg)
+    target_link_libraries(launchy PRIVATE Qt6::Svg)
+    qt_import_plugins(launchy
+      INCLUDE
+        Qt6::QWindowsIntegrationPlugin
+        Qt6::QModernWindowsStylePlugin
+        Qt6::QSQLiteDriverPlugin
+        Qt6::QSvgPlugin
+        Qt6::QSvgIconPlugin
+        Qt6::QICOPlugin
+        Qt6::QJpegPlugin
+        Qt6::QGifPlugin
+    )
+    target_compile_options(launchy_core PRIVATE -ffunction-sections -fdata-sections)
+    target_compile_options(launchy_platform PRIVATE -ffunction-sections -fdata-sections)
+    target_compile_options(launchy PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(launchy PRIVATE -static -Wl,--gc-sections)
+  endif()
 else()
   add_executable(launchy ${LAUNCHY_APP_SOURCES})
   target_include_directories(launchy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

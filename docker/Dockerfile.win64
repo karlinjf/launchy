@@ -2,18 +2,122 @@ FROM fedora:42
 
 RUN dnf install -y \
       mingw64-gcc-c++ \
-      mingw64-qt6-qtbase \
-      mingw64-qt6-qtsvg \
+      mingw64-winpthreads-static \
       qt6-qtbase-devel \
       mingw64-binutils \
       cmake \
       ninja-build \
+      curl \
+      tar \
+      xz \
       zip \
       librsvg2-tools \
       icoutils \
       python3 \
+      mingw64-nsis \
+      mingw32-nsis \
     && dnf clean all
 
-RUN dnf install -y mingw64-nsis mingw32-nsis && dnf clean all
+SHELL ["/bin/bash", "-c"]
+
+# Cross-compile minimal static qtbase using Fedora's matching host Qt6 tools
+# without ICU, GLib/fontconfig/freetype, OpenGL/Vulkan, Network, DBus, XML,
+# PrintSupport, or PDF.
+RUN set -euxo pipefail; \
+    QT_VER="$(rpm -q --qf '%{VERSION}' qt6-qtbase-devel)"; \
+    QT_MINOR="${QT_VER%.*}"; \
+    mkdir -p /tmp/qtbase-src /tmp/qtbase-build; \
+    curl -fSL "https://download.qt.io/official_releases/qt/${QT_MINOR}/${QT_VER}/submodules/qtbase-everywhere-src-${QT_VER}.tar.xz" \
+      | tar -xJ -C /tmp/qtbase-src; \
+    cmake -G Ninja \
+      -S "/tmp/qtbase-src/qtbase-everywhere-src-${QT_VER}" \
+      -B /tmp/qtbase-build \
+      -DCMAKE_TOOLCHAIN_FILE=/usr/share/mingw/toolchain-mingw64.cmake \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/opt/qt6-win64 \
+      -DQT_HOST_PATH=/usr \
+      -DQT_HOST_PATH_CMAKE_DIR=/usr/lib64/cmake \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DQT_BUILD_EXAMPLES=OFF \
+      -DQT_BUILD_TESTS=OFF \
+      -DQT_BUILD_BENCHMARKS=OFF \
+      -DQT_BUILD_TOOLS_WHEN_CROSSCOMPILING=OFF \
+      -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -ffunction-sections -fdata-sections" \
+      -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -ffunction-sections -fdata-sections" \
+      -DINPUT_opengl=no \
+      -DQT_FEATURE_opengl=OFF \
+      -DQT_FEATURE_vulkan=OFF \
+      -DQT_FEATURE_directwrite=ON \
+      -DQT_FEATURE_directwrite3=ON \
+      -DQT_FEATURE_icu=OFF \
+      -DQT_FEATURE_glib=OFF \
+      -DQT_FEATURE_dbus=OFF \
+      -DQT_FEATURE_network=OFF \
+      -DQT_FEATURE_concurrent=OFF \
+      -DQT_FEATURE_testlib=OFF \
+      -DQT_FEATURE_xml=OFF \
+      -DQT_FEATURE_printsupport=OFF \
+      -DQT_FEATURE_openssl=OFF \
+      -DQT_FEATURE_pdf=OFF \
+      -DQT_FEATURE_fontconfig=OFF \
+      -DQT_FEATURE_freetype=OFF \
+      -DQT_FEATURE_harfbuzz=ON \
+      -DQT_FEATURE_system_zlib=OFF \
+      -DQT_FEATURE_system_pcre2=OFF \
+      -DQT_FEATURE_system_harfbuzz=OFF \
+      -DQT_FEATURE_system_png=OFF \
+      -DQT_FEATURE_system_jpeg=OFF \
+      -DQT_FEATURE_system_sqlite=OFF \
+      -DQT_FEATURE_sql=ON \
+      -DQT_FEATURE_sql_sqlite=ON \
+      -DQT_FEATURE_sql_odbc=OFF \
+      -DQT_FEATURE_sql_psql=OFF \
+      -DQT_FEATURE_sql_mysql=OFF \
+      -DQT_FEATURE_sql_oci=OFF \
+      -DQT_FEATURE_sql_db2=OFF \
+      -DQT_FEATURE_sql_ibase=OFF \
+      -DQT_FEATURE_sql_mimer=OFF \
+      -DQT_FEATURE_gui=ON \
+      -DQT_FEATURE_widgets=ON \
+      -DQT_FEATURE_png=ON \
+      -DQT_FEATURE_jpeg=ON \
+      -DQT_FEATURE_gif=ON \
+      -DQT_FEATURE_ico=ON \
+      -DQT_FEATURE_pcre2=ON \
+      -DQT_FEATURE_timezone=ON \
+      -DQT_FEATURE_mimetype_database=ON \
+      -DQT_FEATURE_xmlstreamreader=ON; \
+    cmake --build /tmp/qtbase-build --parallel; \
+    cmake --install /tmp/qtbase-build; \
+    printf '%s\n' \
+      'include(/usr/share/mingw/toolchain-mingw64.cmake)' \
+      'list(PREPEND CMAKE_FIND_ROOT_PATH /opt/qt6-win64)' \
+      > /opt/qt6-win64/toolchain-mingw64-qt6.cmake; \
+    rm -rf /tmp/qtbase-src /tmp/qtbase-build
+
+# Cross-compile static qtsvg against the minimal static qtbase above.
+RUN set -euxo pipefail; \
+    QT_VER="$(rpm -q --qf '%{VERSION}' qt6-qtbase-devel)"; \
+    QT_MINOR="${QT_VER%.*}"; \
+    mkdir -p /tmp/qtsvg-src /tmp/qtsvg-build; \
+    curl -fSL "https://download.qt.io/official_releases/qt/${QT_MINOR}/${QT_VER}/submodules/qtsvg-everywhere-src-${QT_VER}.tar.xz" \
+      | tar -xJ -C /tmp/qtsvg-src; \
+    cmake -G Ninja \
+      -S "/tmp/qtsvg-src/qtsvg-everywhere-src-${QT_VER}" \
+      -B /tmp/qtsvg-build \
+      -DCMAKE_TOOLCHAIN_FILE=/opt/qt6-win64/toolchain-mingw64-qt6.cmake \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/opt/qt6-win64 \
+      -DCMAKE_PREFIX_PATH=/opt/qt6-win64 \
+      -DQT_HOST_PATH=/usr \
+      -DQT_HOST_PATH_CMAKE_DIR=/usr/lib64/cmake \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DQT_BUILD_EXAMPLES=OFF \
+      -DQT_BUILD_TESTS=OFF \
+      -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -ffunction-sections -fdata-sections" \
+      -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -ffunction-sections -fdata-sections"; \
+    cmake --build /tmp/qtsvg-build --parallel; \
+    cmake --install /tmp/qtsvg-build; \
+    rm -rf /tmp/qtsvg-src /tmp/qtsvg-build
 
 WORKDIR /src

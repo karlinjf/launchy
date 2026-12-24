@@ -51,15 +51,7 @@ docker run --rm \
     INSTALL_DIR="${USER_DIR}/AppData/Local/Programs/Launchy"
     START_MENU_DIR="${USER_DIR}/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Launchy"
 
-    for rel in \
-      "launchy.exe" \
-      "Uninstall.exe" \
-      "qt.conf" \
-      "plugins/platforms/qwindows.dll" \
-      "plugins/sqldrivers/qsqlite.dll" \
-      "plugins/imageformats/qsvg.dll" \
-      "plugins/iconengines/qsvgicon.dll"
-    do
+    for rel in "launchy.exe" "Uninstall.exe"; do
       if [[ ! -f "${INSTALL_DIR}/${rel}" ]]; then
         echo "[wine-test] FAIL: missing installed file ${INSTALL_DIR}/${rel}" >&2
         exit 1
@@ -69,7 +61,26 @@ docker run --rm \
       echo "[wine-test] FAIL: installed build should not include portable marker" >&2
       exit 1
     fi
-    echo "[wine-test] PASS: NSIS silent install & Qt runtime/plugins present"
+    if [[ -f "${INSTALL_DIR}/qt.conf" ]]; then
+      for rel in \
+        "plugins/platforms/qwindows.dll" \
+        "plugins/sqldrivers/qsqlite.dll" \
+        "plugins/imageformats/qsvg.dll" \
+        "plugins/iconengines/qsvgicon.dll"
+      do
+        if [[ ! -f "${INSTALL_DIR}/${rel}" ]]; then
+          echo "[wine-test] FAIL: missing installed file ${INSTALL_DIR}/${rel}" >&2
+          exit 1
+        fi
+      done
+      echo "[wine-test] PASS: NSIS silent install & Qt runtime/plugins present"
+    else
+      if [[ -e "${INSTALL_DIR}/plugins" ]]; then
+        echo "[wine-test] FAIL: static build should not include plugins directory" >&2
+        exit 1
+      fi
+      echo "[wine-test] PASS: NSIS silent install (static self-contained launchy.exe)"
+    fi
 
     # ------------------------------------------------------------------
     # 2. Registry entries & Start Menu shortcuts
@@ -156,6 +167,7 @@ EOF
       fi
       if wine64 "${INSTALL_WIN_EXE}" toggle >/tmp/toggle1.log 2>&1; then
         ipc_ready=1
+        sleep 1
         break
       fi
       sleep 0.5
@@ -185,6 +197,7 @@ EOF
       cat /tmp/toggle2.log >&2 || true
       exit 1
     fi
+    sleep 1
 
     # ------------------------------------------------------------------
     # 4b. End-to-end launch execution (.bat file & Start Menu .lnk)
@@ -229,9 +242,12 @@ EOF
         exit 1
       fi
 
-      xdotool mousemove 340 197 click 1
+      sleep 0.5
+      xdotool mousemove 500 197 click 1
       xdotool windowfocus --sync "${wid}" 2>/dev/null || true
       sleep 0.3
+      xdotool key ctrl+a BackSpace
+      sleep 0.1
       xdotool type --delay 40 "${query}"
       sleep 0.8
       xdotool key Return

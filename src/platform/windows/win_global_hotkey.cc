@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -159,7 +160,12 @@ void WinGlobalHotkey::ConfigureShortcuts() {
   const bool was_registered = registered_;
   UnregisterCurrentHotkey();
 
-  QDialog dlg;
+  QWidget* parent = QApplication::activeModalWidget();
+  if (!parent) {
+    parent = QApplication::activeWindow();
+  }
+  QDialog dlg(parent);
+  dlg.setWindowFlag(Qt::WindowStaysOnTopHint, true);
   dlg.setWindowTitle(QStringLiteral("Configure Global Hotkey"));
   dlg.setMinimumWidth(340);
 
@@ -177,6 +183,7 @@ void WinGlobalHotkey::ConfigureShortcuts() {
   auto* seq_edit = new QKeySequenceEdit(QKeySequence(hotkey_), &dlg);
   seq_edit->setMaximumSequenceLength(1);
   layout->addWidget(seq_edit);
+  seq_edit->setFocus();
 
   auto* buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
@@ -194,6 +201,8 @@ void WinGlobalHotkey::ConfigureShortcuts() {
     }
   };
 
+  dlg.raise();
+  dlg.activateWindow();
   if (dlg.exec() != QDialog::Accepted) {
     restore_previous();
     return;
