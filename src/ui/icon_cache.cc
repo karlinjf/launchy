@@ -163,17 +163,17 @@ QImage LoadWindowsIconImage(const QString& name, int size_px) {
   } else if (name.startsWith(QLatin1StringView("mime:"))) {
     const QString path = name.mid(5);
     const QString native = QDir::toNativeSeparators(path);
-    img = LoadShellItemImage(native, size_px,
-                             SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, false);
+    SHFILEINFOW sfi{};
+    const std::wstring wpath = native.toStdWString();
+    if (::SHGetFileInfoW(wpath.c_str(), 0, &sfi, sizeof(sfi),
+                         SHGFI_ICON | SHGFI_LARGEICON) &&
+        sfi.hIcon) {
+      img = QImage::fromHICON(sfi.hIcon);
+      ::DestroyIcon(sfi.hIcon);
+    }
     if (img.isNull()) {
-      SHFILEINFOW sfi{};
-      const std::wstring wpath = native.toStdWString();
-      if (::SHGetFileInfoW(wpath.c_str(), 0, &sfi, sizeof(sfi),
-                           SHGFI_ICON | SHGFI_LARGEICON) &&
-          sfi.hIcon) {
-        img = QImage::fromHICON(sfi.hIcon);
-        ::DestroyIcon(sfi.hIcon);
-      }
+      img = LoadShellItemImage(native, size_px,
+                               SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, false);
     }
   } else if (QDir::isAbsolutePath(name)) {
     const QFileInfo info(name);
@@ -232,7 +232,7 @@ QPixmap IconCache::GetPixmap(const QString& icon_name,
       } else {
         pm = DrawFallbackBadge(fallback_title, size_px);
       }
-      if (scaled_cache_.size() > 1024) {
+      if (scaled_cache_.size() > 256) {
         scaled_cache_.clear();
       }
       scaled_cache_.insert(key, pm);
@@ -244,7 +244,7 @@ QPixmap IconCache::GetPixmap(const QString& icon_name,
   }
 #endif
 
-  if (scaled_cache_.size() > 1024) {
+  if (scaled_cache_.size() > 256) {
     scaled_cache_.clear();
   }
   QPixmap pm = RenderIcon(icon_name, fallback_title, size_px);
@@ -267,7 +267,7 @@ void IconCache::EnqueueAsyncLoad(const QString& icon_name) {
         [this, alive, icon_name, img]() {
           if (!alive->load()) return;
           in_flight_.remove(icon_name);
-          if (base_cache_.size() > 2048) {
+          if (base_cache_.size() > 256) {
             base_cache_.clear();
             scaled_cache_.clear();
           }
@@ -287,6 +287,15 @@ void IconCache::EnqueueAsyncLoad(const QString& icon_name) {
 void IconCache::Clear() {
   base_cache_.clear();
   scaled_cache_.clear();
+}
+
+void IconCache::TrimForIdle() {
+  scaled_cache_.clear();
+  scaled_cache_.squeeze();
+  if (base_cache_.size() > 128) {
+    base_cache_.clear();
+    base_cache_.squeeze();
+  }
 }
 
 QPixmap IconCache::RenderIcon(const QString& name,

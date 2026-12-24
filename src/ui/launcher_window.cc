@@ -391,12 +391,18 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
   connect(&position_save_timer_, &QTimer::timeout, this,
           &LauncherWindow::FlushPendingWindowPositionSave);
 
+  idle_trim_timer_.setSingleShot(true);
+  idle_trim_timer_.setInterval(5000);
+  connect(&idle_trim_timer_, &QTimer::timeout, this,
+          &LauncherWindow::TrimMemoryForIdle);
+
   StartAsyncCatalogScan();
 }
 
 LauncherWindow::~LauncherWindow() {
   alive_->store(false);
   rescan_debounce_.stop();
+  idle_trim_timer_.stop();
   FlushPendingWindowPositionSave();
   if (tray_) {
     tray_->hide();
@@ -865,6 +871,8 @@ void LauncherWindow::OnCatalogScanned(QList<CatalogItem> apps,
   engine_.SetBookmarks(std::move(bookmarks));
   if (isVisible()) {
     RefreshSearch();
+  } else if (!settings_open_) {
+    idle_trim_timer_.start();
   }
   if (rescan_pending_) {
     rescan_pending_ = false;
@@ -899,6 +907,20 @@ void LauncherWindow::FlushPendingWindowPositionSave() {
   if (!position_dirty_) return;
   position_dirty_ = false;
   ConfigStore::Save(config_);
+}
+
+void LauncherWindow::TrimMemoryForIdle() {
+  if (isVisible() || settings_open_ || scan_in_progress_) {
+    return;
+  }
+  icon_cache_.TrimForIdle();
+  if (history_db_) {
+    history_db_->TrimMemory();
+  }
+#ifdef Q_OS_WIN
+  ::SetProcessWorkingSetSize(::GetCurrentProcess(), static_cast<SIZE_T>(-1),
+                             static_cast<SIZE_T>(-1));
+#endif
 }
 
 void LauncherWindow::PositionLauncherWindow() {
@@ -1055,6 +1077,7 @@ void LauncherWindow::ToggleLauncher(const QString& source,
 void LauncherWindow::ShowLauncher(const QString& source,
                                   const QString& activation_token) {
   if (settings_open_) return;
+  idle_trim_timer_.stop();
   open_timer_.start();
   open_timer_active_ = true;
   painted_since_show_ = false;
@@ -1152,8 +1175,11 @@ void LauncherWindow::HideLauncher(const QString& reason) {
   input_->blockSignals(true);
   input_->clear();
   input_->blockSignals(false);
+  cached_search_results_.clear();
+  preview_pane_->SetResult(nullptr);
   model_->Clear();
   UpdateLayoutGeometry();
+  idle_trim_timer_.start();
 }
 
 void LauncherWindow::SyncSelectionAndLayout() {

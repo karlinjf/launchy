@@ -19,6 +19,17 @@ HistoryDb::HistoryDb()
 
 HistoryDb::~HistoryDb() { Close(); }
 
+void HistoryDb::TrimMemory() {
+  if (!is_open_) {
+    return;
+  }
+  QSqlDatabase db = QSqlDatabase::database(connection_name_, false);
+  if (db.isOpen()) {
+    QSqlQuery q(db);
+    q.exec(QStringLiteral("PRAGMA shrink_memory;"));
+  }
+}
+
 void HistoryDb::Close() {
   if (!is_open_) {
     return;
@@ -69,6 +80,7 @@ bool HistoryDb::Open() {
         std::fprintf(stderr, "[db] failed to set WAL mode: %s\n",
                      qPrintable(q.lastError().text()));
       }
+      q.exec(QStringLiteral("PRAGMA cache_size=-512;"));
       if (!q.exec("CREATE TABLE IF NOT EXISTS item_usage ("
                   "  item_id TEXT PRIMARY KEY,"
                   "  launch_count INTEGER NOT NULL DEFAULT 0,"

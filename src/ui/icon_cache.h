@@ -23,6 +23,7 @@ class IconCache : public QObject {
   QPixmap GetPixmap(const QString& icon_name, const QString& fallback_title,
                     int size_px);
   void Clear();
+  void TrimForIdle();
 
  signals:
   void IconLoaded();

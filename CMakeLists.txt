@@ -10,7 +10,7 @@ set(CMAKE_AUTORCC ON)
 
 include(GNUInstallDirs)
 
-set(LAUNCHY_QT_COMPONENTS Core Gui Widgets Network Sql)
+set(LAUNCHY_QT_COMPONENTS Core Gui Widgets Sql)
 if(UNIX AND NOT APPLE)
   list(APPEND LAUNCHY_QT_COMPONENTS DBus)
 endif()
@@ -48,7 +48,6 @@ if(WIN32)
       Qt6::Core
       Qt6::Gui
       Qt6::Widgets
-      Qt6::Network
       shell32
       user32
       ole32
@@ -68,7 +67,6 @@ else()
       Qt6::Core
       Qt6::Gui
       Qt6::DBus
-      Qt6::Network
   )
 endif()
 target_compile_options(launchy_platform PRIVATE -Wall -Wextra)
@@ -161,7 +159,6 @@ if(NOT CMAKE_CROSSCOMPILING)
       launchy_core
       launchy_platform
       Qt6::Sql
-      Qt6::Network
       GTest::gtest
   )
   target_compile_options(launchy_integration_tests PRIVATE -Wall -Wextra)

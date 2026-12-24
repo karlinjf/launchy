@@ -117,6 +117,9 @@ while queue:
             queue.append(dst)
 PY
 
+    find "${DIST_DIR}" -type f \( -name "*.exe" -o -name "*.dll" \) \
+      -exec x86_64-w64-mingw32-strip --strip-debug {} +
+
     # Mark the portable .zip distribution as portable on first run, while
     # keeping the installed NSIS setup standard (per-user AppData) by default.
     touch "${DIST_DIR}/portable"

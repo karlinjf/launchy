@@ -24,6 +24,7 @@ class HistoryDb {
 
   bool Open();
   void Close();
+  void TrimMemory();
 
   QHash<QString, UsageStats> LoadUsageStats() const;
   QHash<QString, QString> LoadQueryChoices() const;

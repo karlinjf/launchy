@@ -142,6 +142,7 @@ class LauncherWindow : public QWidget {
                          const CatalogItem& item, const QString& action_id,
                          int64_t now);
   void FlashStatus(const QString& text, int duration_ms = 1500);
+  void TrimMemoryForIdle();
   void PositionLauncherWindow();
   void FlushPendingWindowPositionSave();
   void SyncWatchPaths();
@@ -180,6 +181,7 @@ class LauncherWindow : public QWidget {
   QTimer rescan_debounce_;
   QTimer status_flash_timer_;
   QTimer position_save_timer_;
+  QTimer idle_trim_timer_;
   QPointer<QThread> scan_thread_;
 
   std::optional<CatalogItem> chained_item_;

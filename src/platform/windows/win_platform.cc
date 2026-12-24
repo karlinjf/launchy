@@ -80,23 +80,75 @@ bool IsWindowsElevatableFile(const QFileInfo& info) {
          ext == QLatin1StringView("msc") || ext == QLatin1StringView("ps1");
 }
 
-QList<ItemAction> BuildWinFileActions(bool is_dir, const QFileInfo& info) {
-  QList<ItemAction> actions;
-  actions.append(
-      {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false});
-  if (!is_dir && IsWindowsElevatableFile(info)) {
+const QList<ItemAction>& SharedWinFileActions(bool is_dir,
+                                                const QFileInfo& info) {
+  auto make_file_actions = [](bool elevatable, bool is_lnk) {
+    QList<ItemAction> actions;
+    actions.append({"open_file", "Open File", "Enter", false});
+    if (elevatable) {
+      actions.append(
+          {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
+    }
     actions.append(
-        {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
-  }
-  actions.append(
-      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false});
-  if (!is_dir && IsLnkFile(info)) {
-    actions.append({"reveal_shortcut", "Open Shortcut Folder", "", false});
-  }
-  actions.append({"copy_path", "Copy Path", "Ctrl+C", false});
-  actions.append({"open_terminal", "Open in Terminal", "", false});
-  actions.append({"move_to_trash", "Move to Recycle Bin", "", true});
+        {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false});
+    if (is_lnk) {
+      actions.append({"reveal_shortcut", "Open Shortcut Folder", "", false});
+    }
+    actions.append({"copy_path", "Copy Path", "Ctrl+C", false});
+    actions.append({"open_terminal", "Open in Terminal", "", false});
+    actions.append({"move_to_trash", "Move to Recycle Bin", "", true});
+    return actions;
+  };
+  static const QList<ItemAction> dir_actions = {
+      {"open_file", "Open Folder", "Enter", false},
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
+      {"copy_path", "Copy Path", "Ctrl+C", false},
+      {"open_terminal", "Open in Terminal", "", false},
+      {"move_to_trash", "Move to Recycle Bin", "", true},
+  };
+  static const QList<ItemAction> plain_file = make_file_actions(false, false);
+  static const QList<ItemAction> elev_file = make_file_actions(true, false);
+  static const QList<ItemAction> lnk_file = make_file_actions(true, true);
+
+  if (is_dir) return dir_actions;
+  if (IsLnkFile(info)) return lnk_file;
+  if (IsWindowsElevatableFile(info)) return elev_file;
+  return plain_file;
+}
+
+const QList<ItemAction>& SharedUwpAppActions() {
+  static const QList<ItemAction> actions = {
+      {"launch", "Open", "Enter", false},
+      {"copy_target", "Copy App ID", "Ctrl+C", false},
+  };
   return actions;
+}
+
+const QList<ItemAction>& SharedWinAppActions(bool elevatable, bool is_lnk) {
+  auto make_app_actions = [](bool elev, bool lnk) {
+    QList<ItemAction> actions = {
+        {"launch", "Open", "Enter", false},
+    };
+    if (elev) {
+      actions.append(
+          {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
+    }
+    actions.append(
+        {"reveal_desktop", "Open Containing Folder", "Ctrl+Enter", false});
+    if (lnk) {
+      actions.append({"reveal_shortcut", "Open Shortcut Folder", "", false});
+    }
+    actions.append({"copy_target", "Copy Path", "Ctrl+C", false});
+    return actions;
+  };
+  static const QList<ItemAction> plain = make_app_actions(false, false);
+  static const QList<ItemAction> elev_only = make_app_actions(true, false);
+  static const QList<ItemAction> elev_lnk = make_app_actions(true, true);
+  static const QList<ItemAction> plain_lnk = make_app_actions(false, true);
+  if (elevatable && is_lnk) return elev_lnk;
+  if (elevatable) return elev_only;
+  if (is_lnk) return plain_lnk;
+  return plain;
 }
 
 QString FileTabPlaceholder(const QString& name, bool is_dir,
@@ -107,9 +159,11 @@ QString FileTabPlaceholder(const QString& name, bool is_dir,
   const QString ext = info.suffix().toLower();
   if (ext == QLatin1StringView("exe") || ext == QLatin1StringView("bat") ||
       ext == QLatin1StringView("cmd") || ext == QLatin1StringView("com")) {
-    return QStringLiteral("Action or arguments...");
+    static const QString exec_ph = QStringLiteral("Action or arguments...");
+    return exec_ph;
   }
-  return QStringLiteral("Action...");
+  static const QString default_ph = QStringLiteral("Action...");
+  return default_ph;
 }
 
 QStringList StartMenuRoots() {
@@ -198,18 +252,19 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
 
       if (include) {
         seen_paths->insert(canon_key);
+        const QString native_path = QDir::toNativeSeparators(full_path);
         CatalogItem item;
         item.id = "file:" + canon_key;
         item.title = name;
-        item.subtitle = QDir::toNativeSeparators(full_path);
-        item.keywords = info.absolutePath();
+        item.subtitle = native_path;
+        item.keywords = dir_path;
         item.target = full_path;
-        item.copy_text = QDir::toNativeSeparators(full_path);
+        item.copy_text = native_path;
         item.icon_name = "mime:" + full_path;
         item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
         item.supports_tab_chain = true;
         item.tab_placeholder = FileTabPlaceholder(name, is_dir, info);
-        item.actions = BuildWinFileActions(is_dir, info);
+        item.actions = SharedWinFileActions(is_dir, info);
         out->append(std::move(item));
       }
     }
@@ -495,10 +550,12 @@ void ScanAppsFolder(QSet<QString>* seen_names, QList<CatalogItem>* out) {
     seen_names->insert(lower_title);
 
     const QString shell_target = QStringLiteral("shell:AppsFolder\\") + aumid;
+    static const QString app_sub = QStringLiteral("Application");
+    static const QString app_tab_ph = QStringLiteral("Action or arguments...");
     CatalogItem app;
     app.id = QStringLiteral("uwp:") + lower_aumid;
     app.title = title;
-    app.subtitle = QStringLiteral("Application");
+    app.subtitle = app_sub;
     app.keywords = aumid;
     app.target = shell_target;
     app.exec_argv = {shell_target};
@@ -506,11 +563,8 @@ void ScanAppsFolder(QSet<QString>* seen_names, QList<CatalogItem>* out) {
     app.copy_text = shell_target;
     app.kind = ItemKind::kApplication;
     app.supports_tab_chain = true;
-    app.tab_placeholder = QStringLiteral("Action or arguments...");
-    app.actions = {
-        {"launch", "Open", "Enter", false},
-        {"copy_target", "Copy App ID", "Ctrl+C", false},
-    };
+    app.tab_placeholder = app_tab_ph;
+    app.actions = SharedUwpAppActions();
     out->append(std::move(app));
   }
 
@@ -549,10 +603,12 @@ QList<CatalogItem> WinPlatform::ScanApplications() const {
       }
       seen_names.insert(lower_title);
 
+      static const QString app_sub = QStringLiteral("Application");
+      static const QString app_tab_ph = QStringLiteral("Action or arguments...");
       CatalogItem app;
       app.id = "app:" + full_path.toLower();
       app.title = title;
-      app.subtitle = QStringLiteral("Application");
+      app.subtitle = app_sub;
       app.keywords = info.fileName();
       app.target = full_path;
       app.exec_argv = {full_path};
@@ -560,21 +616,9 @@ QList<CatalogItem> WinPlatform::ScanApplications() const {
       app.copy_text = QDir::toNativeSeparators(full_path);
       app.kind = ItemKind::kApplication;
       app.supports_tab_chain = true;
-      app.tab_placeholder = QStringLiteral("Action or arguments...");
-      app.actions = {
-          {"launch", "Open", "Enter", false},
-      };
-      if (IsWindowsElevatableFile(info)) {
-        app.actions.append(
-            {"run_as_admin", "Run as Administrator", "Ctrl+Shift+Enter", false});
-      }
-      app.actions.append(
-          {"reveal_desktop", "Open Containing Folder", "Ctrl+Enter", false});
-      if (IsLnkFile(info)) {
-        app.actions.append(
-            {"reveal_shortcut", "Open Shortcut Folder", "", false});
-      }
-      app.actions.append({"copy_target", "Copy Path", "Ctrl+C", false});
+      app.tab_placeholder = app_tab_ph;
+      app.actions =
+          SharedWinAppActions(IsWindowsElevatableFile(info), IsLnkFile(info));
       items.append(std::move(app));
     }
   }
@@ -619,19 +663,21 @@ QList<CatalogItem> WinPlatform::ScanRecentFiles(int max_items) const {
     seen_targets.insert(lower_target);
 
     const bool is_dir = target_info.isDir();
+    const QString native_target =
+        QDir::toNativeSeparators(target_info.absoluteFilePath());
     CatalogItem item;
     item.id = "recent:" + lower_target;
     item.title = target_info.fileName();
-    item.subtitle = QDir::toNativeSeparators(target_info.absoluteFilePath());
+    item.subtitle = native_target;
     item.keywords = target_info.absolutePath();
     item.target = target_info.absoluteFilePath();
-    item.copy_text = QDir::toNativeSeparators(item.target);
+    item.copy_text = native_target;
     item.icon_name = "mime:" + item.target;
     item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
     item.supports_tab_chain = true;
     item.tab_placeholder =
         FileTabPlaceholder(item.title, is_dir, target_info);
-    item.actions = BuildWinFileActions(is_dir, target_info);
+    item.actions = SharedWinFileActions(is_dir, target_info);
     out.append(std::move(item));
   }
   return out;

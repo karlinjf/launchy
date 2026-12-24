@@ -18,6 +18,14 @@ constexpr qsizetype kMaxBookmarks = 5000;
 constexpr qsizetype kMaxBookmarkUrlChars = 2048;
 constexpr qsizetype kMaxBookmarkTitleChars = 512;
 
+const QList<ItemAction>& SharedBookmarkActions() {
+  static const QList<ItemAction> actions = {
+      {"open_url", "Open Bookmark", "Enter", false},
+      {"copy_target", "Copy URL", "Ctrl+C", false},
+  };
+  return actions;
+}
+
 void WalkBookmarkNode(const QJsonObject& node, const QString& breadcrumb,
                       QStringView profile_name, int depth,
                       QSet<QString>* seen_urls, QList<CatalogItem>* out) {
@@ -50,15 +58,12 @@ void WalkBookmarkNode(const QJsonObject& node, const QString& breadcrumb,
     item.id = "bookmark:" + url;
     item.title = capped_title;
     item.subtitle = subtitle + "  ·  " + url;
-    item.keywords = breadcrumb + " " + url;
+    item.keywords = breadcrumb;
     item.target = url;
     item.copy_text = url;
     item.icon_name = QStringLiteral("builtin:bookmark");
     item.kind = ItemKind::kBookmark;
-    item.actions = {
-        {"open_url", "Open Bookmark", "Enter", false},
-        {"copy_target", "Copy URL", "Ctrl+C", false},
-    };
+    item.actions = SharedBookmarkActions();
     out->append(std::move(item));
     return;
   }

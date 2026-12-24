@@ -69,6 +69,29 @@ QStringList ApplicationSearchRoots() {
   return roots;
 }
 
+const QList<ItemAction>& SharedLinuxFileActions(bool is_dir) {
+  static const QList<ItemAction> dir_actions = {
+      {"open_file", "Open Folder", "Enter", false},
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
+      {"copy_path", "Copy Path", "Ctrl+C", false},
+      {"open_terminal", "Open in Terminal", "", false},
+      {"move_to_trash", "Move to Trash", "", true},
+  };
+  static const QList<ItemAction> file_actions = {
+      {"open_file", "Open File", "Enter", false},
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
+      {"copy_path", "Copy Path", "Ctrl+C", false},
+      {"open_terminal", "Open in Terminal", "", false},
+      {"move_to_trash", "Move to Trash", "", true},
+  };
+  return is_dir ? dir_actions : file_actions;
+}
+
+const QString& SharedActionPlaceholder() {
+  static const QString placeholder = QStringLiteral("Action...");
+  return placeholder;
+}
+
 void WalkCatalogDir(const QString& dir_path, int depth_remaining,
                     const CatalogDirectory& spec, QSet<QString>* seen_paths,
                     QList<CatalogItem>* out, int max_items) {
@@ -117,21 +140,15 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
         item.id = "file:" + full_path;
         item.title = name;
         item.subtitle = full_path;
-        item.keywords = info.absolutePath();
+        item.keywords = dir_path;
         item.target = full_path;
         item.copy_text = full_path;
         item.icon_name = "mime:" + full_path;
         item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
         item.supports_tab_chain = true;
         item.tab_placeholder = is_dir ? ("Browse " + name + "...")
-                                      : QStringLiteral("Action...");
-        item.actions = {
-            {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-            {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
-            {"copy_path", "Copy Path", "Ctrl+C", false},
-            {"open_terminal", "Open in Terminal", "", false},
-            {"move_to_trash", "Move to Trash", "", true},
-        };
+                                      : SharedActionPlaceholder();
+        item.actions = SharedLinuxFileActions(is_dir);
         out->append(std::move(item));
       }
     }

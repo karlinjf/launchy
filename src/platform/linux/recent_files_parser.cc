@@ -24,6 +24,29 @@ struct RecentEntry {
   qint64 timestamp = 0;
 };
 
+const QList<ItemAction>& SharedRecentFileActions(bool is_dir) {
+  static const QList<ItemAction> dir_actions = {
+      {"open_file", "Open Folder", "Enter", false},
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
+      {"copy_path", "Copy Path", "Ctrl+C", false},
+      {"open_terminal", "Open in Terminal", "", false},
+      {"move_to_trash", "Move to Trash", "", true},
+  };
+  static const QList<ItemAction> file_actions = {
+      {"open_file", "Open File", "Enter", false},
+      {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
+      {"copy_path", "Copy Path", "Ctrl+C", false},
+      {"open_terminal", "Open in Terminal", "", false},
+      {"move_to_trash", "Move to Trash", "", true},
+  };
+  return is_dir ? dir_actions : file_actions;
+}
+
+const QString& SharedActionPlaceholder() {
+  static const QString placeholder = QStringLiteral("Action...");
+  return placeholder;
+}
+
 qint64 ParseIsoEpoch(const QString& iso) {
   if (iso.isEmpty()) return 0;
   QDateTime dt = QDateTime::fromString(iso, Qt::ISODate);
@@ -93,14 +116,8 @@ QList<CatalogItem> ParseRecentlyUsedXbel(
     item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
     item.supports_tab_chain = true;
     item.tab_placeholder = is_dir ? ("Browse " + title + "...")
-                                  : QStringLiteral("Action...");
-    item.actions = {
-        {"open_file", is_dir ? "Open Folder" : "Open File", "Enter", false},
-        {"reveal_file", "Open Containing Folder", "Ctrl+Enter", false},
-        {"copy_path", "Copy Path", "Ctrl+C", false},
-        {"open_terminal", "Open in Terminal", "", false},
-        {"move_to_trash", "Move to Trash", "", true},
-    };
+                                  : SharedActionPlaceholder();
+    item.actions = SharedRecentFileActions(is_dir);
     out.append(std::move(item));
   }
   return out;
