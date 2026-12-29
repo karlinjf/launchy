@@ -70,6 +70,7 @@ QByteArray SerializeConfigJson(const AppConfig& config) {
   obj.insert("index_bookmarks", config.index_bookmarks);
   obj.insert("index_recent_files", config.index_recent_files);
   obj.insert("start_on_login", config.start_on_login);
+  obj.insert("show_tray_icon", config.show_tray_icon);
   obj.insert("enable_clipboard_history", config.enable_clipboard_history);
   obj.insert("always_center_horizontally", config.always_center_horizontally);
   obj.insert("always_center_vertically", config.always_center_vertically);
@@ -331,6 +332,9 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
   }
   if (obj.contains("start_on_login")) {
     config.start_on_login = obj.value("start_on_login").toBool(true);
+  }
+  if (obj.contains("show_tray_icon")) {
+    config.show_tray_icon = obj.value("show_tray_icon").toBool(true);
   }
   if (obj.contains("enable_clipboard_history")) {
     config.enable_clipboard_history =

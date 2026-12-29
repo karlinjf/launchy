@@ -33,6 +33,7 @@ struct AppConfig {
   bool index_bookmarks = true;
   bool index_recent_files = true;
   bool start_on_login = true;
+  bool show_tray_icon = true;
   bool enable_clipboard_history = true;
   bool always_center_horizontally = false;
   bool always_center_vertically = false;

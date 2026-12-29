@@ -58,6 +58,7 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
   cfg.index_bookmarks = false;
   cfg.index_recent_files = false;
   cfg.start_on_login = false;
+  cfg.show_tray_icon = false;
   cfg.enable_clipboard_history = false;
   cfg.always_center_horizontally = true;
   cfg.always_center_vertically = true;
@@ -94,6 +95,7 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
   EXPECT_FALSE(loaded.index_bookmarks);
   EXPECT_FALSE(loaded.index_recent_files);
   EXPECT_FALSE(loaded.start_on_login);
+  EXPECT_FALSE(loaded.show_tray_icon);
   EXPECT_FALSE(loaded.enable_clipboard_history);
   EXPECT_TRUE(loaded.always_center_horizontally);
   EXPECT_TRUE(loaded.always_center_vertically);

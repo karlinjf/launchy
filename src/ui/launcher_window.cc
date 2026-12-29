@@ -137,6 +137,36 @@ QPixmap LoadBrandIconPixmap(int logical_px, qreal dpr) {
 
 SearchLineEdit::SearchLineEdit(QWidget* parent) : QLineEdit(parent) {}
 
+QString SearchLineEdit::EffectiveText() const {
+  const QString committed = text();
+  if (preedit_text_.isEmpty()) {
+    return committed;
+  }
+  if (hasSelectedText()) {
+    const int sel_start = selectionStart();
+    const int sel_len = selectedText().size();
+    if (sel_start >= 0 && sel_start + sel_len <= committed.size()) {
+      return committed.left(sel_start) + preedit_text_ +
+             committed.mid(sel_start + sel_len);
+    }
+  }
+  const int pos =
+      std::clamp(cursorPosition(), 0, static_cast<int>(committed.size()));
+  return committed.left(pos) + preedit_text_ + committed.mid(pos);
+}
+
+void SearchLineEdit::ClearPreedit() { preedit_text_.clear(); }
+
+void SearchLineEdit::inputMethodEvent(QInputMethodEvent* ev) {
+  const QString prev_effective = EffectiveText();
+  const QString prev_text = text();
+  preedit_text_ = ev ? ev->preeditString() : QString();
+  QLineEdit::inputMethodEvent(ev);
+  if (text() == prev_text && EffectiveText() != prev_effective) {
+    emit CompositionChanged();
+  }
+}
+
 bool SearchLineEdit::event(QEvent* ev) {
   if (ev->type() == QEvent::KeyPress) {
     auto* key_ev = static_cast<QKeyEvent*>(ev);
@@ -199,7 +229,8 @@ bool SearchLineEdit::event(QEvent* ev) {
       emit DemoteShortcutPressed();
       return true;
     }
-    if (key == Qt::Key_Backspace && text().isEmpty()) {
+    if (key == Qt::Key_Backspace && text().isEmpty() &&
+        preedit_text_.isEmpty()) {
       emit BackspaceOnEmpty();
       return true;
     }
@@ -311,6 +342,8 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
 
   connect(input_, &QLineEdit::textChanged, this,
           &LauncherWindow::OnTextChanged);
+  connect(input_, &SearchLineEdit::CompositionChanged, this,
+          [this]() { OnTextChanged(input_->EffectiveText()); });
   connect(input_, &SearchLineEdit::TabPressed, this,
           &LauncherWindow::OnTabPressed);
   connect(input_, &SearchLineEdit::EscapePressed, this,
@@ -550,7 +583,7 @@ void LauncherWindow::SetupTray() {
             }
           });
   tray_->setContextMenu(menu);
-  tray_->show();
+  tray_->setVisible(config_.show_tray_icon);
 }
 
 void LauncherWindow::SetupPortalAppearanceListener() {
@@ -1090,12 +1123,14 @@ void LauncherWindow::ShowLauncher(const QString& source,
   input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
   if (config_.remember_last_query && !last_query_text_.isEmpty()) {
     input_->blockSignals(true);
+    input_->ClearPreedit();
     input_->setText(last_query_text_);
     input_->blockSignals(false);
     RefreshSearch();
     pending_select_all_on_activate_ = true;
   } else {
     input_->blockSignals(true);
+    input_->ClearPreedit();
     input_->clear();
     input_->blockSignals(false);
     model_->Clear();
@@ -1138,20 +1173,21 @@ void LauncherWindow::HideLauncher(const QString& reason) {
     last_query_text_.clear();
     suppress_remember_on_next_hide_ = false;
   } else if (config_.remember_last_query) {
+    const QString effective = input_->EffectiveText();
     QString remembered;
     if (!chained_item_.has_value()) {
-      remembered = input_->text();
+      remembered = effective;
     } else if ((chained_item_->kind == ItemKind::kQuicklink ||
                 chained_item_->kind == ItemKind::kRunner) &&
                !chained_item_->keywords.isEmpty()) {
-      remembered = input_->text().trimmed().isEmpty()
+      remembered = effective.trimmed().isEmpty()
                        ? chained_item_->keywords
                        : (chained_item_->keywords + QLatin1Char(' ') +
-                          input_->text());
+                          effective);
     } else if (chained_item_->id == QLatin1StringView("cmd:clipboard")) {
-      remembered = input_->text().trimmed().isEmpty()
+      remembered = effective.trimmed().isEmpty()
                        ? QStringLiteral("cb")
-                       : (QStringLiteral("cb ") + input_->text());
+                       : (QStringLiteral("cb ") + effective);
     } else {
       remembered = chained_item_->title;
     }
@@ -1173,6 +1209,7 @@ void LauncherWindow::HideLauncher(const QString& reason) {
   show_recent_on_empty_ = false;
   pill_label_->hide();
   input_->blockSignals(true);
+  input_->ClearPreedit();
   input_->clear();
   input_->blockSignals(false);
   cached_search_results_.clear();
@@ -1197,8 +1234,8 @@ void LauncherWindow::SyncSelectionAndLayout() {
 void LauncherWindow::RefreshSearch() {
   pending_confirm_key_.clear();
   const int64_t now = QDateTime::currentSecsSinceEpoch();
-  cached_search_results_ =
-      engine_.Search(input_->text(), chained_item_, show_recent_on_empty_, now);
+  cached_search_results_ = engine_.Search(
+      input_->EffectiveText(), chained_item_, show_recent_on_empty_, now);
   model_->SetSearchResults(cached_search_results_);
   SyncSelectionAndLayout();
 }
@@ -1346,7 +1383,7 @@ void LauncherWindow::OnTextChanged(const QString& /*text*/) {
 
 void LauncherWindow::OnDownPressed() {
   pending_confirm_key_.clear();
-  if (model_->rowCount() == 0 && input_->text().trimmed().isEmpty() &&
+  if (model_->rowCount() == 0 && input_->EffectiveText().trimmed().isEmpty() &&
       !chained_item_.has_value()) {
     show_recent_on_empty_ = true;
     RefreshSearch();
@@ -1376,6 +1413,7 @@ void LauncherWindow::OnTabPressed() {
   if (res->item.kind == ItemKind::kDirectory) {
     QString path = res->item.target;
     if (!path.endsWith('/')) path.append('/');
+    input_->ClearPreedit();
     input_->setText(path);
     input_->setCursorPosition(path.size());
     return;
@@ -1389,6 +1427,7 @@ void LauncherWindow::OnTabPressed() {
   }
   show_recent_on_empty_ = false;
   input_->blockSignals(true);
+  input_->ClearPreedit();
   input_->clear();
   input_->blockSignals(false);
   RefreshSearch();
@@ -1399,7 +1438,7 @@ void LauncherWindow::OnBackspaceOnEmpty() {
     OnEscapePressed();
     return;
   }
-  if (chained_item_.has_value() && input_->text().isEmpty()) {
+  if (chained_item_.has_value() && input_->EffectiveText().isEmpty()) {
     chained_item_.reset();
     pill_label_->hide();
     input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
@@ -1554,6 +1593,9 @@ void LauncherWindow::OnSettingsRequested() {
     engine_.SetFallbackQuicklinkId(config_.fallback_quicklink_id);
     SyncClipboardToEngine();
     ApplyTheme();
+    if (tray_) {
+      tray_->setVisible(config_.show_tray_icon);
+    }
     UpdateTrayThemeChecks();
     UpdateLayoutGeometry();
     if (isVisible()) {
@@ -1747,7 +1789,7 @@ void LauncherWindow::ExecuteResult(const SearchResult& res,
 
   const CatalogItem item_copy = item;
   const QString action_str = action_id.toString();
-  const QString query_str = input_->text();
+  const QString query_str = input_->EffectiveText();
   const int64_t now = QDateTime::currentSecsSinceEpoch();
 
   const bool is_pure_copy =

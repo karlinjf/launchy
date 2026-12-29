@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
 #include <QFrame>
+#include <QInputMethodEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -41,7 +42,11 @@ class SearchLineEdit : public QLineEdit {
  public:
   explicit SearchLineEdit(QWidget* parent = nullptr);
 
+  QString EffectiveText() const;
+  void ClearPreedit();
+
  signals:
+  void CompositionChanged();
   void TabPressed();
   void EscapePressed();
   void UpPressed();
@@ -59,6 +64,10 @@ class SearchLineEdit : public QLineEdit {
 
  protected:
   bool event(QEvent* ev) override;
+  void inputMethodEvent(QInputMethodEvent* ev) override;
+
+ private:
+  QString preedit_text_;
 };
 
 class LauncherWindow : public QWidget {

@@ -377,6 +377,16 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
       QStringLiteral("Start on login"),
       QStringLiteral("Launch quietly in the background when you sign in"),
       autostart_toggle_, behavior_card));
+  behavior_layout->addWidget(MakeCardDivider(behavior_card));
+
+  show_tray_icon_toggle_ = new ToggleSwitch(behavior_card);
+  show_tray_icon_toggle_->setChecked(config.show_tray_icon);
+  toggles_.append(show_tray_icon_toggle_);
+  behavior_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Show tray icon"),
+      QStringLiteral("Display Launchy in the system tray (open Settings "
+                     "anytime with Ctrl+, or \"Launchy Settings\")"),
+      show_tray_icon_toggle_, behavior_card));
 
   gen_layout->addWidget(behavior_card);
 
@@ -1630,6 +1640,7 @@ AppConfig SettingsDialog::BuildUpdatedConfig() const {
     out.theme_mode = static_cast<ThemeMode>(theme_id);
   }
   out.start_on_login = autostart_toggle_->isChecked();
+  out.show_tray_icon = show_tray_icon_toggle_->isChecked();
   out.hide_on_focus_lost = hide_focus_toggle_->isChecked();
   out.remember_last_query = remember_query_toggle_->isChecked();
   out.show_preview_pane = preview_toggle_->isChecked();

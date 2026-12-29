@@ -106,6 +106,7 @@ class SettingsDialog : public QDialog {
 
   QButtonGroup* theme_group_ = nullptr;
   ToggleSwitch* autostart_toggle_ = nullptr;
+  ToggleSwitch* show_tray_icon_toggle_ = nullptr;
   ToggleSwitch* hide_focus_toggle_ = nullptr;
   ToggleSwitch* remember_query_toggle_ = nullptr;
   ToggleSwitch* preview_toggle_ = nullptr;
