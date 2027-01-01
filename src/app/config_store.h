@@ -29,6 +29,7 @@ struct AppConfig {
   bool hide_on_focus_lost = true;
   bool remember_last_query = true;
   bool show_preview_pane = true;
+  bool show_result_paths = true;
   bool index_applications = true;
   bool index_bookmarks = true;
   bool index_recent_files = true;
@@ -42,6 +43,7 @@ struct AppConfig {
   int clipboard_history_limit = 50;
   int max_visible_results = 7;
   ThemeMode theme_mode = ThemeMode::kSystem;
+  QString language;
   QString global_hotkey = QStringLiteral("Alt+Space");
   QString fallback_quicklink_id = QStringLiteral("quicklink:google");
   QList<CatalogDirectory> catalog_directories = DefaultCatalogDirectories();

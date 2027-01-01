@@ -66,6 +66,7 @@ class SettingsDialog : public QDialog {
   bool IsPortableModeRequested() const;
 
  public slots:
+  void accept() override;
   void SetShortcutStatus(const QString& status);
   void ShowHotkeyNotice(const QString& message);
   void SetGlobalHotkey(const QString& hotkey);
@@ -105,11 +106,13 @@ class SettingsDialog : public QDialog {
   QStackedWidget* pages_ = nullptr;
 
   QButtonGroup* theme_group_ = nullptr;
+  QComboBox* language_combo_ = nullptr;
   ToggleSwitch* autostart_toggle_ = nullptr;
   ToggleSwitch* show_tray_icon_toggle_ = nullptr;
   ToggleSwitch* hide_focus_toggle_ = nullptr;
   ToggleSwitch* remember_query_toggle_ = nullptr;
   ToggleSwitch* preview_toggle_ = nullptr;
+  ToggleSwitch* show_paths_toggle_ = nullptr;
   ToggleSwitch* clipboard_toggle_ = nullptr;
   ToggleSwitch* portable_toggle_ = nullptr;
   NumberStepper* clipboard_limit_stepper_ = nullptr;

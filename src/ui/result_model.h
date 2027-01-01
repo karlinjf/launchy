@@ -65,10 +65,12 @@ class ResultModel : public QAbstractListModel {
   const ItemAction* ActionAt(int row) const;
 
   int TotalContentHeight() const;
+  void SetCompactRows(bool compact) { compact_rows_ = compact; }
 
  private:
   QList<RowEntry> rows_;
   bool action_mode_ = false;
+  bool compact_rows_ = false;
   std::optional<CatalogItem> action_target_;
 };
 

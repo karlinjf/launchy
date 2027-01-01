@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
+#include <QMessageBox>
 #include <QPainter>
 #include <QScrollArea>
 #include <QSignalBlocker>
@@ -18,8 +19,13 @@
 #include <QVBoxLayout>
 #include <algorithm>
 
+#include "app/translator.h"
 #include "core/quicklinks.h"
 #include "ui/theme.h"
+
+#ifndef LAUNCHY_VERSION
+#define LAUNCHY_VERSION "3.0"
+#endif
 
 namespace launchy {
 namespace {
@@ -208,7 +214,7 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
     : QDialog(parent),
       base_config_(config),
       portal_dark_hint_(portal_dark_hint) {
-  setWindowTitle(QStringLiteral("Launchy Settings"));
+  setWindowTitle(tr("Launchy Settings"));
   resize(780, 580);
   setMinimumSize(680, 500);
 
@@ -273,9 +279,8 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   nav_group_->setExclusive(true);
 
   const QStringList nav_labels = {
-      QStringLiteral("General"), QStringLiteral("Window"),
-      QStringLiteral("Catalog"), QStringLiteral("Quicklinks"),
-      QStringLiteral("Runner")};
+      tr("General"), tr("Window"), tr("Catalog"), tr("Quicklinks"),
+      tr("Runner"), tr("About")};
   for (int i = 0; i < nav_labels.size(); ++i) {
     auto* btn = new QPushButton(nav_labels[i], sidebar);
     btn->setObjectName(QStringLiteral("navButton"));
@@ -313,7 +318,7 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   gen_layout->setContentsMargins(28, 24, 28, 24);
   gen_layout->setSpacing(14);
 
-  auto* gen_title = new QLabel(QStringLiteral("General"), general_page);
+  auto* gen_title = new QLabel(tr("General"), general_page);
   gen_title->setObjectName(QStringLiteral("pageTitle"));
   auto* gen_sub = new QLabel(
       QStringLiteral("Appearance, startup, global shortcut, and clipboard"),
@@ -365,17 +370,35 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   });
 
   behavior_layout->addWidget(
-      MakeSettingRow(QStringLiteral("Theme"),
-                     QStringLiteral("Follow system appearance or pick a mode"),
+      MakeSettingRow(tr("Theme"),
+                     tr("Follow system appearance or pick a mode"),
                      seg_frame, behavior_card));
+  behavior_layout->addWidget(MakeCardDivider(behavior_card));
+
+  language_combo_ = new QComboBox(behavior_card);
+  language_combo_->setMinimumWidth(180);
+  const QList<LanguageOption> languages =
+      TranslationManager::AvailableLanguages();
+  int lang_idx = 0;
+  for (int i = 0; i < languages.size(); ++i) {
+    language_combo_->addItem(languages[i].display_name, languages[i].code);
+    if (languages[i].code.compare(config.language, Qt::CaseInsensitive) == 0) {
+      lang_idx = i;
+    }
+  }
+  language_combo_->setCurrentIndex(lang_idx);
+  behavior_layout->addWidget(MakeSettingRow(
+      tr("Language"),
+      tr("Display language for settings and interface"),
+      language_combo_, behavior_card));
   behavior_layout->addWidget(MakeCardDivider(behavior_card));
 
   autostart_toggle_ = new ToggleSwitch(behavior_card);
   autostart_toggle_->setChecked(config.start_on_login);
   toggles_.append(autostart_toggle_);
   behavior_layout->addWidget(MakeSettingRow(
-      QStringLiteral("Start on login"),
-      QStringLiteral("Launch quietly in the background when you sign in"),
+      tr("Start on login"),
+      tr("Launch quietly in the background when you sign in"),
       autostart_toggle_, behavior_card));
   behavior_layout->addWidget(MakeCardDivider(behavior_card));
 
@@ -383,9 +406,9 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   show_tray_icon_toggle_->setChecked(config.show_tray_icon);
   toggles_.append(show_tray_icon_toggle_);
   behavior_layout->addWidget(MakeSettingRow(
-      QStringLiteral("Show tray icon"),
-      QStringLiteral("Display Launchy in the system tray (open Settings "
-                     "anytime with Ctrl+, or \"Launchy Settings\")"),
+      tr("Show tray icon"),
+      tr("Display Launchy in the system tray (open Settings "
+         "anytime with Ctrl+, or \"Launchy Settings\")"),
       show_tray_icon_toggle_, behavior_card));
 
   gen_layout->addWidget(behavior_card);
@@ -575,9 +598,19 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   preview_toggle_->setChecked(config.show_preview_pane);
   toggles_.append(preview_toggle_);
   win_behavior_layout->addWidget(MakeSettingRow(
-      QStringLiteral("Split-pane preview"),
-      QStringLiteral("Show item details beside search results (Ctrl+P)"),
+      tr("Show preview pane"),
+      tr("Display details, images, and quick actions beside results"),
       preview_toggle_, win_behavior_card));
+  win_behavior_layout->addWidget(MakeCardDivider(win_behavior_card));
+
+  show_paths_toggle_ = new ToggleSwitch(win_behavior_card);
+  show_paths_toggle_->setChecked(config.show_result_paths);
+  toggles_.append(show_paths_toggle_);
+  win_behavior_layout->addWidget(MakeSettingRow(
+      tr("Show file paths in results"),
+      tr("Display file paths and details beneath each result (turn off for "
+         "Name-only mode)"),
+      show_paths_toggle_, win_behavior_card));
   win_behavior_layout->addWidget(MakeCardDivider(win_behavior_card));
 
   max_results_stepper_ = new NumberStepper(3, 12, 1, win_behavior_card);
@@ -1021,6 +1054,83 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
 
   pages_->addWidget(runner_page);
 
+  // --- Page 5: About ---
+  auto* about_scroll = new QScrollArea(pages_);
+  about_scroll->setFrameShape(QFrame::NoFrame);
+  about_scroll->setWidgetResizable(true);
+  about_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+  auto* about_page = new QWidget(about_scroll);
+  about_page->setObjectName(QStringLiteral("pageContent"));
+  auto* about_layout = new QVBoxLayout(about_page);
+  about_layout->setContentsMargins(28, 24, 28, 24);
+  about_layout->setSpacing(14);
+
+  auto* about_title = new QLabel(tr("About"), about_page);
+  about_title->setObjectName(QStringLiteral("pageTitle"));
+  auto* about_sub = new QLabel(
+      QStringLiteral("20th Anniversary Edition · Fast keyboard launcher for "
+                     "Windows & Linux"),
+      about_page);
+  about_sub->setObjectName(QStringLiteral("pageSubtitle"));
+  about_layout->addWidget(about_title);
+  about_layout->addWidget(about_sub);
+
+  auto* about_card = new QFrame(about_page);
+  about_card->setObjectName(QStringLiteral("card"));
+  auto* about_card_layout = new QVBoxLayout(about_card);
+  about_card_layout->setContentsMargins(0, 0, 0, 0);
+  about_card_layout->setSpacing(0);
+
+  auto* ver_badge = new QLabel(
+      QStringLiteral("v") + QStringLiteral(LAUNCHY_VERSION), about_card);
+  ver_badge->setObjectName(QStringLiteral("shortcutBadge"));
+  ver_badge->setTextFormat(Qt::PlainText);
+  about_card_layout->addWidget(MakeSettingRow(
+      tr("Version"), QStringLiteral("Launchy ") + QStringLiteral(LAUNCHY_VERSION),
+      ver_badge, about_card));
+  about_card_layout->addWidget(MakeCardDivider(about_card));
+
+  auto* qt_lbl = new QLabel(QString::fromLatin1(qVersion()), about_card);
+  qt_lbl->setObjectName(QStringLiteral("shortcutBadge"));
+  qt_lbl->setTextFormat(Qt::PlainText);
+  about_card_layout->addWidget(MakeSettingRow(
+      QStringLiteral("Qt"), QStringLiteral("Qt 6 runtime version"), qt_lbl,
+      about_card));
+  about_card_layout->addWidget(MakeCardDivider(about_card));
+
+  auto* web_link = new QLabel(
+      QStringLiteral("<a href=\"https://launchy.net\">https://launchy.net</a>"),
+      about_card);
+  web_link->setOpenExternalLinks(true);
+  about_card_layout->addWidget(MakeSettingRow(
+      tr("Website"), QStringLiteral("Project homepage & downloads"), web_link,
+      about_card));
+  about_card_layout->addWidget(MakeCardDivider(about_card));
+
+  auto* gh_link = new QLabel(
+      QStringLiteral("<a href=\"https://github.com/karlinjf/launchy\">"
+                     "github.com/karlinjf/launchy</a>"),
+      about_card);
+  gh_link->setOpenExternalLinks(true);
+  about_card_layout->addWidget(MakeSettingRow(
+      tr("Source Code"), QStringLiteral("Issues, releases, and translations"),
+      gh_link, about_card));
+  about_card_layout->addWidget(MakeCardDivider(about_card));
+
+  auto* lic_lbl = new QLabel(QStringLiteral("GPLv3"), about_card);
+  lic_lbl->setObjectName(QStringLiteral("shortcutBadge"));
+  lic_lbl->setTextFormat(Qt::PlainText);
+  about_card_layout->addWidget(MakeSettingRow(
+      tr("License"), QStringLiteral("GNU General Public License v3.0"), lic_lbl,
+      about_card));
+
+  about_layout->addWidget(about_card);
+  about_layout->addStretch(1);
+
+  about_scroll->setWidget(about_page);
+  pages_->addWidget(about_scroll);
+
   body->addWidget(pages_, 1);
   root->addLayout(body, 1);
 
@@ -1032,12 +1142,12 @@ SettingsDialog::SettingsDialog(const AppConfig& config,
   footer_layout->setSpacing(10);
   footer_layout->addStretch(1);
 
-  auto* cancel_btn = new QPushButton(QStringLiteral("Cancel"), footer);
+  auto* cancel_btn = new QPushButton(tr("Cancel"), footer);
   cancel_btn->setObjectName(QStringLiteral("secondaryButton"));
   cancel_btn->setCursor(Qt::PointingHandCursor);
   connect(cancel_btn, &QPushButton::clicked, this, &QDialog::reject);
 
-  auto* save_btn = new QPushButton(QStringLiteral("Save Changes"), footer);
+  auto* save_btn = new QPushButton(tr("Save Changes"), footer);
   save_btn->setObjectName(QStringLiteral("primaryButton"));
   save_btn->setCursor(Qt::PointingHandCursor);
   save_btn->setDefault(true);
@@ -1633,17 +1743,61 @@ bool SettingsDialog::IsPortableModeRequested() const {
   return portable_toggle_ && portable_toggle_->isChecked();
 }
 
+void SettingsDialog::accept() {
+  if (quicklinks_table_) {
+    for (int r = 0; r < quicklinks_table_->rowCount(); ++r) {
+      const QString kw = quicklinks_table_->item(r, 0)
+                             ? quicklinks_table_->item(r, 0)->text().trimmed()
+                             : QString();
+      const QString name = quicklinks_table_->item(r, 1)
+                               ? quicklinks_table_->item(r, 1)->text().trimmed()
+                               : QString();
+      const QString raw_tpl =
+          quicklinks_table_->item(r, 2)
+              ? quicklinks_table_->item(r, 2)->text().trimmed()
+              : QString();
+      if (kw.isEmpty() && name.isEmpty() && raw_tpl.isEmpty()) {
+        continue;
+      }
+      const QString sanitized = SanitizeQuicklinkUrlTemplate(raw_tpl);
+      if (quicklinks_table_->item(r, 2) && sanitized != raw_tpl) {
+        quicklinks_table_->item(r, 2)->setText(sanitized);
+      }
+      if (name.isEmpty() || !IsAllowedWebUrl(sanitized)) {
+        if (QAbstractButton* ql_btn = nav_group_->button(3)) {
+          ql_btn->setChecked(true);
+        }
+        pages_->setCurrentIndex(3);
+        quicklinks_table_->selectRow(r);
+        QMessageBox::warning(
+            this, tr("Invalid Quicklink"),
+            QStringLiteral("Quicklink row %1 has an invalid name or URL "
+                           "template (must be a valid http:// or https:// "
+                           "URL without spaces):\n%2")
+                .arg(r + 1)
+                .arg(raw_tpl));
+        return;
+      }
+    }
+  }
+  QDialog::accept();
+}
+
 AppConfig SettingsDialog::BuildUpdatedConfig() const {
   AppConfig out = base_config_;
   const int theme_id = theme_group_->checkedId();
   if (theme_id >= 0) {
     out.theme_mode = static_cast<ThemeMode>(theme_id);
   }
+  if (language_combo_) {
+    out.language = language_combo_->currentData().toString();
+  }
   out.start_on_login = autostart_toggle_->isChecked();
   out.show_tray_icon = show_tray_icon_toggle_->isChecked();
   out.hide_on_focus_lost = hide_focus_toggle_->isChecked();
   out.remember_last_query = remember_query_toggle_->isChecked();
   out.show_preview_pane = preview_toggle_->isChecked();
+  out.show_result_paths = show_paths_toggle_->isChecked();
   out.index_applications = apps_toggle_->isChecked();
   out.index_bookmarks = bookmarks_toggle_->isChecked();
   out.index_recent_files = recent_toggle_->isChecked();
@@ -1702,9 +1856,10 @@ AppConfig SettingsDialog::BuildUpdatedConfig() const {
     QString name = quicklinks_table_->item(r, 1)
                        ? quicklinks_table_->item(r, 1)->text().trimmed()
                        : QString();
-    QString tpl = quicklinks_table_->item(r, 2)
-                      ? quicklinks_table_->item(r, 2)->text().trimmed()
-                      : QString();
+    QString tpl =
+        quicklinks_table_->item(r, 2)
+            ? SanitizeQuicklinkUrlTemplate(quicklinks_table_->item(r, 2)->text())
+            : QString();
     if (name.isEmpty() || !IsAllowedWebUrl(tpl)) continue;
     if (id.isEmpty()) {
       id = "quicklink:" + QUuid::createUuid().toString(QUuid::Id128).left(8);

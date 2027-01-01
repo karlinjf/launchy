@@ -216,7 +216,7 @@ int ResultModel::TotalContentHeight() const {
     } else if (r.result.item.kind == ItemKind::kInstantAnswer) {
       total += 60;
     } else {
-      total += 50;
+      total += compact_rows_ ? 40 : 50;
     }
   }
   return total;

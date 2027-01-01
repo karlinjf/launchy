@@ -112,6 +112,12 @@ QString UrlEncode(QStringView text) {
   return QString::fromUtf8(encoded);
 }
 
+QString SanitizeQuicklinkUrlTemplate(QStringView raw) {
+  QString out = raw.trimmed().toString();
+  out.replace(u'"', QStringLiteral("%22"));
+  return out;
+}
+
 QString BuildQuicklinkUrl(const Quicklink& link, QStringView query) {
   const QString placeholder = QStringLiteral("{query}");
   if (!link.url_template.contains(placeholder)) {

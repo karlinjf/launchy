@@ -66,6 +66,7 @@ QByteArray SerializeConfigJson(const AppConfig& config) {
   obj.insert("hide_on_focus_lost", config.hide_on_focus_lost);
   obj.insert("remember_last_query", config.remember_last_query);
   obj.insert("show_preview_pane", config.show_preview_pane);
+  obj.insert("show_result_paths", config.show_result_paths);
   obj.insert("index_applications", config.index_applications);
   obj.insert("index_bookmarks", config.index_bookmarks);
   obj.insert("index_recent_files", config.index_recent_files);
@@ -81,6 +82,7 @@ QByteArray SerializeConfigJson(const AppConfig& config) {
   obj.insert("clipboard_history_limit", config.clipboard_history_limit);
   obj.insert("max_visible_results", config.max_visible_results);
   obj.insert("theme", ThemeModeToString(config.theme_mode));
+  obj.insert("language", config.language);
   obj.insert("global_hotkey", config.global_hotkey);
   obj.insert("fallback_quicklink_id", config.fallback_quicklink_id);
 
@@ -320,6 +322,9 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
   if (obj.contains("show_preview_pane")) {
     config.show_preview_pane = obj.value("show_preview_pane").toBool(true);
   }
+  if (obj.contains("show_result_paths")) {
+    config.show_result_paths = obj.value("show_result_paths").toBool(true);
+  }
   if (obj.contains("index_applications")) {
     config.index_applications =
         obj.value("index_applications").toBool(true);
@@ -366,6 +371,9 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
   if (obj.contains("theme")) {
     config.theme_mode = ThemeModeFromString(obj.value("theme").toString());
   }
+  if (obj.contains("language")) {
+    config.language = obj.value("language").toString().trimmed();
+  }
   if (obj.contains("global_hotkey")) {
     const QString hk = obj.value("global_hotkey").toString().trimmed();
     if (!hk.isEmpty()) config.global_hotkey = hk;
@@ -407,7 +415,8 @@ AppConfig ConfigStore::LoadOrCreateDefault() {
       link.id = lo.value("id").toString().trimmed();
       link.name = lo.value("name").toString().trimmed();
       link.keyword = lo.value("keyword").toString().trimmed();
-      link.url_template = lo.value("url_template").toString().trimmed();
+      link.url_template =
+          SanitizeQuicklinkUrlTemplate(lo.value("url_template").toString());
       link.icon_name =
           lo.value("icon_name").toString(QStringLiteral("builtin:web")).trimmed();
       if (link.icon_name.isEmpty()) {

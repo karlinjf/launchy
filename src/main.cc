@@ -7,6 +7,7 @@
 
 #include "app/config_store.h"
 #include "app/history_db.h"
+#include "app/translator.h"
 #include "platform/linux/ipc_server.h"
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -142,6 +143,7 @@ int main(int argc, char* argv[]) {
 
       {
         launchy::AppConfig config = launchy::ConfigStore::LoadOrCreateDefault();
+        launchy::TranslationManager::ApplyLanguage(config.language);
         const QString initial_hotkey = config.global_hotkey;
         launchy::HistoryDb history_db;
         history_db.Open();

@@ -49,8 +49,13 @@
 #include <windows.h>
 #endif
 
+#include "app/translator.h"
 #include "core/window_position.h"
 #include "ui/settings_dialog.h"
+
+#ifndef LAUNCHY_VERSION
+#define LAUNCHY_VERSION "3.0"
+#endif
 
 namespace launchy {
 namespace {
@@ -241,7 +246,8 @@ bool SearchLineEdit::event(QEvent* ev) {
 LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
                                AppConfig config, HistoryDb* history_db,
                                QWidget* parent)
-    : QWidget(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint),
+    : QWidget(parent,
+              Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool),
       platform_(std::move(platform)),
       config_(std::move(config)),
       history_db_(history_db),
@@ -262,7 +268,9 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
   }
 
   model_ = new ResultModel(this);
+  model_->SetCompactRows(!config_.show_result_paths);
   delegate_ = new ResultDelegate(&icon_cache_, this);
+  delegate_->SetShowPaths(config_.show_result_paths);
 
   auto* root = new QVBoxLayout(this);
   root->setContentsMargins(0, 0, 0, 0);
@@ -295,7 +303,8 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
   top_layout->addWidget(pill_label_, 0, Qt::AlignVCenter);
 
   input_ = new SearchLineEdit(top_bar);
-  input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
+  input_->setPlaceholderText(
+      tr("Search apps, files, calc, ~/path, or press ↓"));
   top_layout->addWidget(input_, 1, Qt::AlignVCenter);
   root->addWidget(top_bar);
 
@@ -333,7 +342,7 @@ LauncherWindow::LauncherWindow(std::unique_ptr<Platform> platform,
   footer_->setFixedHeight(kFooterHeight);
   auto* footer_layout = new QHBoxLayout(footer_);
   footer_layout->setContentsMargins(14, 0, 14, 0);
-  status_label_ = new QLabel("Ready", footer_);
+  status_label_ = new QLabel(tr("Ready"), footer_);
   hints_label_ = new QLabel(footer_);
   footer_layout->addWidget(status_label_, 1, Qt::AlignVCenter);
   footer_layout->addWidget(hints_label_, 0, Qt::AlignVCenter);
@@ -533,22 +542,23 @@ void LauncherWindow::SetupTray() {
   }
 
   tray_ = new QSystemTrayIcon(tray_icon, this);
-  tray_->setToolTip("Launchy");
+  tray_->setToolTip(QStringLiteral("Launchy v") +
+                    QStringLiteral(LAUNCHY_VERSION));
   auto* menu = new QMenu(this);
-  QAction* act_toggle = menu->addAction("Toggle Launchy");
-  QAction* act_settings = menu->addAction("Settings...");
-  preview_toggle_action_ = menu->addAction("Show Preview Pane");
+  tray_toggle_action_ = menu->addAction(tr("Toggle Launchy"));
+  tray_settings_action_ = menu->addAction(tr("Settings..."));
+  preview_toggle_action_ = menu->addAction(tr("Show Preview Pane"));
   preview_toggle_action_->setCheckable(true);
   preview_toggle_action_->setChecked(config_.show_preview_pane);
-  QAction* act_rebuild = menu->addAction("Rebuild Catalog");
-  QAction* act_hotkey = menu->addAction("Configure Hotkey");
+  tray_rebuild_action_ = menu->addAction(tr("Rebuild Catalog"));
+  tray_hotkey_action_ = menu->addAction(tr("Configure Hotkey"));
 
-  QMenu* theme_menu = menu->addMenu("Theme");
-  auto* theme_group = new QActionGroup(theme_menu);
+  tray_theme_menu_ = menu->addMenu(tr("Theme"));
+  auto* theme_group = new QActionGroup(tray_theme_menu_);
   theme_group->setExclusive(true);
-  theme_system_action_ = theme_menu->addAction("System (Auto)");
-  theme_light_action_ = theme_menu->addAction("Light");
-  theme_dark_action_ = theme_menu->addAction("Dark");
+  theme_system_action_ = tray_theme_menu_->addAction(tr("System (Auto)"));
+  theme_light_action_ = tray_theme_menu_->addAction(tr("Light"));
+  theme_dark_action_ = tray_theme_menu_->addAction(tr("Dark"));
   for (QAction* act :
        {theme_system_action_, theme_light_action_, theme_dark_action_}) {
     act->setCheckable(true);
@@ -562,19 +572,20 @@ void LauncherWindow::SetupTray() {
           [this]() { SetThemeMode(ThemeMode::kDark); });
 
   menu->addSeparator();
-  QAction* act_quit = menu->addAction("Quit");
+  tray_quit_action_ = menu->addAction(tr("Quit"));
 
-  connect(act_toggle, &QAction::triggered, this,
+  connect(tray_toggle_action_, &QAction::triggered, this,
           [this]() { ToggleLauncher("tray", ""); });
-  connect(act_settings, &QAction::triggered, this,
+  connect(tray_settings_action_, &QAction::triggered, this,
           &LauncherWindow::OnSettingsRequested);
   connect(preview_toggle_action_, &QAction::triggered, this,
           &LauncherWindow::OnPreviewToggleRequested);
-  connect(act_rebuild, &QAction::triggered, this,
+  connect(tray_rebuild_action_, &QAction::triggered, this,
           &LauncherWindow::StartAsyncCatalogScan);
-  connect(act_hotkey, &QAction::triggered, this,
+  connect(tray_hotkey_action_, &QAction::triggered, this,
           &LauncherWindow::ConfigureHotkeyRequested);
-  connect(act_quit, &QAction::triggered, this, &LauncherWindow::QuitRequested);
+  connect(tray_quit_action_, &QAction::triggered, this,
+          &LauncherWindow::QuitRequested);
   connect(tray_, &QSystemTrayIcon::activated, this,
           [this](QSystemTrayIcon::ActivationReason reason) {
             if (reason == QSystemTrayIcon::Trigger ||
@@ -584,6 +595,43 @@ void LauncherWindow::SetupTray() {
           });
   tray_->setContextMenu(menu);
   tray_->setVisible(config_.show_tray_icon);
+}
+
+void LauncherWindow::RetranslateUi() {
+  if (!chained_item_.has_value()) {
+    input_->setPlaceholderText(
+        tr("Search apps, files, calc, ~/path, or press ↓"));
+  }
+  if (tray_toggle_action_) {
+    tray_toggle_action_->setText(tr("Toggle Launchy"));
+  }
+  if (tray_settings_action_) {
+    tray_settings_action_->setText(tr("Settings..."));
+  }
+  if (preview_toggle_action_) {
+    preview_toggle_action_->setText(tr("Show Preview Pane"));
+  }
+  if (tray_rebuild_action_) {
+    tray_rebuild_action_->setText(tr("Rebuild Catalog"));
+  }
+  if (tray_hotkey_action_) {
+    tray_hotkey_action_->setText(tr("Configure Hotkey"));
+  }
+  if (tray_theme_menu_) {
+    tray_theme_menu_->setTitle(tr("Theme"));
+  }
+  if (theme_system_action_) {
+    theme_system_action_->setText(tr("System (Auto)"));
+  }
+  if (theme_light_action_) {
+    theme_light_action_->setText(tr("Light"));
+  }
+  if (theme_dark_action_) {
+    theme_dark_action_->setText(tr("Dark"));
+  }
+  if (tray_quit_action_) {
+    tray_quit_action_->setText(tr("Quit"));
+  }
 }
 
 void LauncherWindow::SetupPortalAppearanceListener() {
@@ -1120,7 +1168,8 @@ void LauncherWindow::ShowLauncher(const QString& source,
   chained_item_.reset();
   show_recent_on_empty_ = false;
   pill_label_->hide();
-  input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
+  input_->setPlaceholderText(
+      tr("Search apps, files, calc, ~/path, or press ↓"));
   if (config_.remember_last_query && !last_query_text_.isEmpty()) {
     input_->blockSignals(true);
     input_->ClearPreedit();
@@ -1441,7 +1490,8 @@ void LauncherWindow::OnBackspaceOnEmpty() {
   if (chained_item_.has_value() && input_->EffectiveText().isEmpty()) {
     chained_item_.reset();
     pill_label_->hide();
-    input_->setPlaceholderText("Search apps, files, calc, ~/path, or press ↓");
+    input_->setPlaceholderText(
+      tr("Search apps, files, calc, ~/path, or press ↓"));
     RefreshSearch();
   }
 }
@@ -1585,6 +1635,7 @@ void LauncherWindow::OnSettingsRequested() {
     } else {
       ConfigStore::Save(config_);
     }
+    TranslationManager::ApplyLanguage(config_.language);
     if (!config_.remember_last_query) {
       last_query_text_.clear();
     }
@@ -1592,19 +1643,24 @@ void LauncherWindow::OnSettingsRequested() {
     engine_.SetRunnerCommands(config_.runner_commands);
     engine_.SetFallbackQuicklinkId(config_.fallback_quicklink_id);
     SyncClipboardToEngine();
+    delegate_->SetShowPaths(config_.show_result_paths);
+    model_->SetCompactRows(!config_.show_result_paths);
+    RetranslateUi();
     ApplyTheme();
     if (tray_) {
       tray_->setVisible(config_.show_tray_icon);
     }
     UpdateTrayThemeChecks();
+    results_view_->doItemsLayout();
     UpdateLayoutGeometry();
     if (isVisible()) {
       PositionLauncherWindow();
+      results_view_->viewport()->update();
     }
     update();
     SyncWatchPaths();
     StartAsyncCatalogScan();
-    FlashStatus("Settings saved");
+    FlashStatus(tr("Settings saved"));
   }
 
   settings_open_ = false;

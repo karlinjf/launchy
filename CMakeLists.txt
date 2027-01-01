@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(launchy VERSION 3.0.10 LANGUAGES CXX)
+project(launchy VERSION 3.0.11 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,6 +74,7 @@ target_compile_options(launchy_platform PRIVATE -Wall -Wextra)
 set(LAUNCHY_APP_SOURCES
   src/app/config_store.cc
   src/app/history_db.cc
+  src/app/translator.cc
   src/ui/icon_cache.cc
   src/ui/preview_pane.cc
   src/ui/result_model.cc
@@ -130,6 +131,7 @@ else()
   )
 endif()
 target_compile_options(launchy PRIVATE -Wall -Wextra)
+target_compile_definitions(launchy PRIVATE LAUNCHY_VERSION="${PROJECT_VERSION}")
 
 if(NOT CMAKE_CROSSCOMPILING)
   find_package(GTest REQUIRED)
@@ -166,12 +168,14 @@ if(NOT CMAKE_CROSSCOMPILING)
   add_executable(launchy_integration_tests
     src/app/config_store.cc
     src/app/history_db.cc
+    src/app/translator.cc
     tests/integration_test_main.cc
     tests/autostart_test.cc
     tests/catalog_scan_test.cc
     tests/config_store_test.cc
     tests/history_db_test.cc
     tests/ipc_server_test.cc
+    tests/translator_test.cc
   )
   target_include_directories(launchy_integration_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(launchy_integration_tests

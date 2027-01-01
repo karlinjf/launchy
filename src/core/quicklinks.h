@@ -18,6 +18,7 @@ struct Quicklink {
 
 QList<Quicklink> DefaultQuicklinks();
 QString UrlEncode(QStringView text);
+QString SanitizeQuicklinkUrlTemplate(QStringView raw);
 QString BuildQuicklinkUrl(const Quicklink& link, QStringView query);
 std::optional<QString> NormalizeDirectUrl(QStringView input);
 bool IsAllowedWebUrl(QStringView url);

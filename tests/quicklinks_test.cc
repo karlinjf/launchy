@@ -135,6 +135,15 @@ TEST(QuicklinksTest, NormalizeDirectUrlAndIsAllowedWebUrl) {
   EXPECT_FALSE(IsAllowedWebUrl(u"https://{query}.example.com/"));
   EXPECT_FALSE(IsAllowedWebUrl(u"https://user:{query}@example.com/"));
   EXPECT_FALSE(IsAllowedWebUrl(u"{query}://example.com/"));
+
+  // Double quotes in quicklink URL templates are percent-encoded as %22 (#18).
+  const QString sanitized = SanitizeQuicklinkUrlTemplate(
+      u"https://www.google.com/search?q=\"{query}\"");
+  EXPECT_EQ(sanitized, "https://www.google.com/search?q=%22{query}%22");
+  EXPECT_TRUE(IsAllowedWebUrl(sanitized));
+  Quicklink quoted_link{"q:exact", "Exact", "ex", sanitized, ""};
+  EXPECT_EQ(BuildQuicklinkUrl(quoted_link, u"hello world"),
+            "https://www.google.com/search?q=%22hello+world%22");
 }
 
 }  // namespace

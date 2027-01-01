@@ -13,6 +13,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlguid.h>
 #include <shobjidl.h>
 // clang-format on
 #include <QDir>
@@ -35,6 +36,17 @@ namespace launchy {
 namespace {
 
 constexpr int kAsyncIconBaseSizePx = 64;
+
+bool IsAsyncIconName(const QString& name) {
+#ifdef Q_OS_WIN
+  return name.startsWith(QLatin1StringView("uwp:")) ||
+         name.startsWith(QLatin1StringView("mime:")) ||
+         QDir::isAbsolutePath(name);
+#else
+  (void)name;
+  return false;
+#endif
+}
 
 QPixmap DrawBadge(int size, const QColor& bg, const QColor& fg,
                   const QString& label) {
@@ -83,10 +95,48 @@ bool IsSafeAbsoluteIconFile(const QString& path, const QFileInfo& info) {
 }
 
 #ifdef Q_OS_WIN
-bool IsAsyncWindowsIconName(const QString& name) {
-  return name.startsWith(QLatin1StringView("uwp:")) ||
-         name.startsWith(QLatin1StringView("mime:")) ||
-         QDir::isAbsolutePath(name);
+QImage LoadIconFromLnkWithoutOverlay(const QString& lnk_path) {
+  IShellLinkW* psl = nullptr;
+  HRESULT hr = ::CoCreateInstance(CLSID_ShellLink, nullptr,
+                                  CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&psl));
+  if (FAILED(hr) || !psl) return {};
+
+  QImage img;
+  IPersistFile* ppf = nullptr;
+  if (SUCCEEDED(psl->QueryInterface(IID_PPV_ARGS(&ppf))) && ppf) {
+    const std::wstring wlnk = lnk_path.toStdWString();
+    if (SUCCEEDED(ppf->Load(wlnk.c_str(), STGM_READ))) {
+      wchar_t icon_loc[MAX_PATH] = {};
+      int icon_idx = 0;
+      if (SUCCEEDED(psl->GetIconLocation(icon_loc, MAX_PATH, &icon_idx)) &&
+          icon_loc[0] != L'\0') {
+        wchar_t expanded[MAX_PATH] = {};
+        const DWORD n = ::ExpandEnvironmentStringsW(icon_loc, expanded, MAX_PATH);
+        const wchar_t* src = (n > 0 && n < MAX_PATH) ? expanded : icon_loc;
+        HICON hicon = nullptr;
+        if (::ExtractIconExW(src, icon_idx, &hicon, nullptr, 1) > 0 && hicon) {
+          img = QImage::fromHICON(hicon);
+          ::DestroyIcon(hicon);
+        }
+      }
+      if (img.isNull()) {
+        wchar_t target_buf[MAX_PATH] = {};
+        if (SUCCEEDED(psl->GetPath(target_buf, MAX_PATH, nullptr, 0)) &&
+            target_buf[0] != L'\0') {
+          SHFILEINFOW sfi{};
+          if (::SHGetFileInfoW(target_buf, 0, &sfi, sizeof(sfi),
+                               SHGFI_ICON | SHGFI_LARGEICON) &&
+              sfi.hIcon) {
+            img = QImage::fromHICON(sfi.hIcon);
+            ::DestroyIcon(sfi.hIcon);
+          }
+        }
+      }
+    }
+    ppf->Release();
+  }
+  psl->Release();
+  return img;
 }
 
 QImage ImageFromShellHBitmap(HBITMAP hbm) {
@@ -163,13 +213,18 @@ QImage LoadWindowsIconImage(const QString& name, int size_px) {
   } else if (name.startsWith(QLatin1StringView("mime:"))) {
     const QString path = name.mid(5);
     const QString native = QDir::toNativeSeparators(path);
-    SHFILEINFOW sfi{};
-    const std::wstring wpath = native.toStdWString();
-    if (::SHGetFileInfoW(wpath.c_str(), 0, &sfi, sizeof(sfi),
-                         SHGFI_ICON | SHGFI_LARGEICON) &&
-        sfi.hIcon) {
-      img = QImage::fromHICON(sfi.hIcon);
-      ::DestroyIcon(sfi.hIcon);
+    if (path.endsWith(QLatin1StringView(".lnk"), Qt::CaseInsensitive)) {
+      img = LoadIconFromLnkWithoutOverlay(native);
+    }
+    if (img.isNull()) {
+      SHFILEINFOW sfi{};
+      const std::wstring wpath = native.toStdWString();
+      if (::SHGetFileInfoW(wpath.c_str(), 0, &sfi, sizeof(sfi),
+                           SHGFI_ICON | SHGFI_LARGEICON) &&
+          sfi.hIcon) {
+        img = QImage::fromHICON(sfi.hIcon);
+        ::DestroyIcon(sfi.hIcon);
+      }
     }
     if (img.isNull()) {
       img = LoadShellItemImage(native, size_px,
@@ -219,8 +274,7 @@ QPixmap IconCache::GetPixmap(const QString& icon_name,
     return *it;
   }
 
-#ifdef Q_OS_WIN
-  if (IsAsyncWindowsIconName(icon_name)) {
+  if (IsAsyncIconName(icon_name)) {
     auto bit = base_cache_.constFind(icon_name);
     if (bit != base_cache_.constEnd()) {
       QPixmap pm;
@@ -242,7 +296,6 @@ QPixmap IconCache::GetPixmap(const QString& icon_name,
     EnqueueAsyncLoad(icon_name);
     return DrawFallbackBadge(fallback_title, size_px);
   }
-#endif
 
   if (scaled_cache_.size() > 256) {
     scaled_cache_.clear();
@@ -261,7 +314,7 @@ void IconCache::EnqueueAsyncLoad(const QString& icon_name) {
   std::shared_ptr<std::atomic<bool>> alive = alive_;
   icon_pool_.start([this, alive, icon_name]() {
     if (!alive->load()) return;
-    const QImage img = LoadWindowsIconImage(icon_name, kAsyncIconBaseSizePx);
+    QImage img = LoadWindowsIconImage(icon_name, kAsyncIconBaseSizePx);
     QMetaObject::invokeMethod(
         this,
         [this, alive, icon_name, img]() {

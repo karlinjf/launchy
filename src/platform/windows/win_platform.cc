@@ -22,6 +22,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QProcess>
@@ -57,6 +58,57 @@ bool IsIgnoredDirectoryName(const QString& name) {
 bool IsLnkFile(const QFileInfo& info) {
   return info.suffix().compare(QLatin1StringView("lnk"), Qt::CaseInsensitive) ==
          0;
+}
+
+bool IsUrlFile(const QFileInfo& info) {
+  return info.suffix().compare(QLatin1StringView("url"), Qt::CaseInsensitive) ==
+         0;
+}
+
+QString DisplayTitleForFile(const QString& name, const QFileInfo& info) {
+  if (!info.isDir() && (IsLnkFile(info) || IsUrlFile(info))) {
+    const QString base = info.completeBaseName();
+    if (!base.isEmpty()) {
+      return base;
+    }
+  }
+  return name;
+}
+
+void ParseInternetShortcutFile(const QString& path, QString* url_out,
+                               QString* icon_file_out) {
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    return;
+  }
+  const QByteArray data = f.read(16 * 1024);
+  const QString text = QString::fromUtf8(data);
+  bool in_section = false;
+  const QStringList lines = text.split(u'\n');
+  for (const QString& raw_line : lines) {
+    const QString line = raw_line.trimmed();
+    if (line.isEmpty() || line.startsWith(u';') || line.startsWith(u'#')) {
+      continue;
+    }
+    if (line.startsWith(u'[') && line.endsWith(u']')) {
+      in_section = (line.compare(QLatin1StringView("[InternetShortcut]"),
+                                 Qt::CaseInsensitive) == 0);
+      continue;
+    }
+    if (!in_section) continue;
+    const qsizetype eq = line.indexOf(u'=');
+    if (eq <= 0) continue;
+    const QString key = line.left(eq).trimmed();
+    const QString val = line.mid(eq + 1).trimmed();
+    if (url_out && key.compare(QLatin1StringView("URL"),
+                               Qt::CaseInsensitive) == 0) {
+      *url_out = val;
+    } else if (icon_file_out &&
+               key.compare(QLatin1StringView("IconFile"),
+                           Qt::CaseInsensitive) == 0) {
+      *icon_file_out = val;
+    }
+  }
 }
 
 bool IsExistingDiskEntry(const QString& path) {
@@ -255,12 +307,19 @@ void WalkCatalogDir(const QString& dir_path, int depth_remaining,
         const QString native_path = QDir::toNativeSeparators(full_path);
         CatalogItem item;
         item.id = "file:" + canon_key;
-        item.title = name;
+        item.title = DisplayTitleForFile(name, info);
         item.subtitle = native_path;
         item.keywords = dir_path;
         item.target = full_path;
         item.copy_text = native_path;
         item.icon_name = "mime:" + full_path;
+        if (!is_dir && IsUrlFile(info)) {
+          QString icon_file;
+          ParseInternetShortcutFile(full_path, nullptr, &icon_file);
+          if (!icon_file.isEmpty() && QFileInfo::exists(icon_file)) {
+            item.icon_name = icon_file;
+          }
+        }
         item.kind = is_dir ? ItemKind::kDirectory : ItemKind::kFile;
         item.supports_tab_chain = true;
         item.tab_placeholder = FileTabPlaceholder(name, is_dir, info);
@@ -667,7 +726,7 @@ QList<CatalogItem> WinPlatform::ScanRecentFiles(int max_items) const {
         QDir::toNativeSeparators(target_info.absoluteFilePath());
     CatalogItem item;
     item.id = "recent:" + lower_target;
-    item.title = target_info.fileName();
+    item.title = DisplayTitleForFile(target_info.fileName(), target_info);
     item.subtitle = native_target;
     item.keywords = target_info.absolutePath();
     item.target = target_info.absoluteFilePath();

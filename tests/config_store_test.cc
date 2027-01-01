@@ -54,6 +54,7 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
   cfg.hide_on_focus_lost = false;
   cfg.remember_last_query = false;
   cfg.show_preview_pane = false;
+  cfg.show_result_paths = false;
   cfg.index_applications = false;
   cfg.index_bookmarks = false;
   cfg.index_recent_files = false;
@@ -67,6 +68,7 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
   cfg.clipboard_history_limit = 120;
   cfg.max_visible_results = 10;
   cfg.theme_mode = ThemeMode::kDark;
+  cfg.language = QStringLiteral("ja");
   cfg.fallback_quicklink_id = QStringLiteral("quicklink:ddg");
   cfg.catalog_directories = {
       {QStringLiteral("~/Projects"), 4, {QStringLiteral("md")}, false, false},
@@ -91,6 +93,7 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
   EXPECT_FALSE(loaded.hide_on_focus_lost);
   EXPECT_FALSE(loaded.remember_last_query);
   EXPECT_FALSE(loaded.show_preview_pane);
+  EXPECT_FALSE(loaded.show_result_paths);
   EXPECT_FALSE(loaded.index_applications);
   EXPECT_FALSE(loaded.index_bookmarks);
   EXPECT_FALSE(loaded.index_recent_files);
@@ -104,6 +107,7 @@ TEST(ConfigStoreTest, SaveAndLoadRoundTripPreservesAllFields) {
   EXPECT_EQ(loaded.clipboard_history_limit, 120);
   EXPECT_EQ(loaded.max_visible_results, 10);
   EXPECT_EQ(loaded.theme_mode, ThemeMode::kDark);
+  EXPECT_EQ(loaded.language, "ja");
   EXPECT_EQ(loaded.fallback_quicklink_id, "quicklink:ddg");
   ASSERT_EQ(loaded.catalog_directories.size(), 2);
   EXPECT_EQ(loaded.catalog_directories[0].path, "~/Projects");

@@ -88,7 +88,7 @@ QSize ResultDelegate::sizeHint(const QStyleOptionViewItem& option,
   if (item_kind == ItemKind::kInstantAnswer) {
     return QSize(width, 60);
   }
-  return QSize(width, 50);
+  return QSize(width, show_paths_ ? 50 : 40);
 }
 
 void ResultDelegate::paint(QPainter* painter,
@@ -173,13 +173,16 @@ void ResultDelegate::paint(QPainter* painter,
 
   // Standard result or Instant Answer row.
   const QString title = index.data(ResultModel::kTitleRole).toString();
-  const QString subtitle = index.data(ResultModel::kSubtitleRole).toString();
+  const QString raw_subtitle =
+      index.data(ResultModel::kSubtitleRole).toString();
+  const QString subtitle =
+      (show_paths_ || is_answer) ? raw_subtitle : QString();
   const QString icon_name = index.data(ResultModel::kIconNameRole).toString();
   const QString badge = index.data(ResultModel::kBadgeTextRole).toString();
   const QList<int> match_positions =
       index.data(ResultModel::kMatchPositionsRole).value<QList<int>>();
 
-  const int icon_size = is_answer ? 36 : 32;
+  const int icon_size = is_answer ? 36 : (show_paths_ ? 32 : 26);
   const QRect icon_rect(card_rect.left() + 10,
                         card_rect.top() + (card_rect.height() - icon_size) / 2,
                         icon_size, icon_size);

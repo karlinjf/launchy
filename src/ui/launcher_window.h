@@ -132,6 +132,7 @@ class LauncherWindow : public QWidget {
 
  private:
   void SetupTray();
+  void RetranslateUi();
   void SyncClipboardToEngine();
   void SetupPortalAppearanceListener();
 #ifndef Q_OS_WIN
@@ -181,6 +182,12 @@ class LauncherWindow : public QWidget {
   QLabel* status_label_ = nullptr;
   QLabel* hints_label_ = nullptr;
   QSystemTrayIcon* tray_ = nullptr;
+  QMenu* tray_theme_menu_ = nullptr;
+  QAction* tray_toggle_action_ = nullptr;
+  QAction* tray_settings_action_ = nullptr;
+  QAction* tray_rebuild_action_ = nullptr;
+  QAction* tray_hotkey_action_ = nullptr;
+  QAction* tray_quit_action_ = nullptr;
   QAction* theme_system_action_ = nullptr;
   QAction* theme_light_action_ = nullptr;
   QAction* theme_dark_action_ = nullptr;
